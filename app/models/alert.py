@@ -1,4 +1,4 @@
-"""Price alert rules — triggers SMS + push when condition is met."""
+"""Price alert rules — triggers push when condition is met."""
 from datetime import datetime, timezone
 from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String
 from app.database import Base

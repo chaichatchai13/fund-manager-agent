@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     schwab_callback_url: str = "https://127.0.0.1"
     schwab_token_path: str = "./schwab_token.json"
 
-    # Anthropic
+    # Anthropic (Claude)
     anthropic_api_key: str = ""
 
     # PostgreSQL individual credentials (used to build DATABASE_URL)
@@ -37,12 +37,6 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     environment: str = "development"
 
-    # Twilio (SMS alerts + two-way agent)
-    twilio_account_sid: str = ""
-    twilio_auth_token: str = ""
-    twilio_from_number: str = ""   # e.g. +15551234567
-    alert_phone_number: str = ""   # your phone number to receive alerts
-
     # Brave Search API (research skill)
     brave_api_key: str = ""
 
@@ -50,11 +44,12 @@ class Settings(BaseSettings):
     socialdata_api_key: str = ""
     social_summary_language: str = "English"
 
-    # AI providers (for social summaries — agent chat always uses Claude)
-    default_ai_model: str = "claude"   # claude | gpt | gemini | grok
+    # AI providers — agent chat + social summaries (default: Grok / xAI)
+    # Options: grok | claude | gpt
+    default_ai_model: str = "grok"
     openai_api_key: str = ""
-    gemini_api_key: str = ""
-    xai_api_key: str = ""              # xAI / Grok
+    gemini_api_key: str = ""   # optional; social text summaries only
+    xai_api_key: str = ""      # xAI / Grok
 
     # PWA Push (VAPID keys — generate with: npx web-push generate-vapid-keys)
     vapid_public_key: str = ""

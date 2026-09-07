@@ -1,4 +1,4 @@
-"""AI model settings — read and update the active AI provider."""
+"""AI model settings — read and update the active AI provider (agent + social)."""
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
@@ -6,13 +6,15 @@ router = APIRouter(prefix="/api/ai", tags=["ai-settings"])
 
 
 class SetModelRequest(BaseModel):
-    provider: str   # "claude" | "gpt" | "gemini" | "grok"
+    provider: str   # "grok" | "claude" | "gpt" | "gemini"
 
 
 @router.get("/model")
 async def get_model():
     """Return active AI model plus which API keys are configured."""
-    from app.services.ai_provider import get_active_model, PROVIDER_LABELS, VALID_PROVIDERS
+    from app.services.ai_provider import (
+        get_active_model, PROVIDER_LABELS, VALID_PROVIDERS, AGENT_PROVIDERS,
+    )
     from app.config import settings
 
     active = await get_active_model()
@@ -26,11 +28,14 @@ async def get_model():
 
     return {
         "active": active,
+        "default": settings.default_ai_model or "grok",
+        "agent_providers": AGENT_PROVIDERS,
         "providers": [
             {
                 "id": p,
                 "label": PROVIDER_LABELS[p],
                 "configured": configured.get(p, False),
+                "supports_agent": p in AGENT_PROVIDERS,
             }
             for p in VALID_PROVIDERS
         ],

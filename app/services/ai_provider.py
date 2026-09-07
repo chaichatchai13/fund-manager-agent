@@ -1,13 +1,14 @@
 """
-AI Provider abstraction — routes text generation to Claude, GPT, Gemini, or Grok.
+AI Provider abstraction — routes text generation to Grok, Claude, GPT, or Gemini.
 
-Used for social post summarization. Agent chat always uses Claude (tool-use).
+Used for social post summarization. Agent chat uses app.agent.model_client
+(same active provider preference: grok | claude | gpt).
 
 Provider IDs (stored in app_settings):
+  grok    → grok-3-mini-fast         (xAI — default)
   claude  → claude-haiku-4-5         (Anthropic)
   gpt     → gpt-4o-mini              (OpenAI)
-  gemini  → gemini-1.5-flash         (Google)
-  grok    → grok-3-mini-fast         (xAI — OpenAI-compatible endpoint)
+  gemini  → gemini-1.5-flash         (Google — text summaries only)
 """
 import structlog
 from sqlalchemy import select
@@ -20,11 +21,14 @@ logger = structlog.get_logger(__name__)
 SETTINGS_KEY = "ai_model"
 
 PROVIDER_LABELS = {
-    "claude": "Claude (Haiku)",
-    "gpt":    "GPT-4o Mini",
+    "grok":   "Grok (xAI)",
+    "claude": "Claude (Anthropic)",
+    "gpt":    "OpenAI (GPT)",
     "gemini": "Gemini 1.5 Flash",
-    "grok":   "Grok 3 Mini",
 }
+
+# Providers that support agent tool-use
+AGENT_PROVIDERS = ["grok", "claude", "gpt"]
 
 VALID_PROVIDERS = list(PROVIDER_LABELS.keys())
 
@@ -37,8 +41,15 @@ async def get_active_model() -> str:
         row = result.scalar_one_or_none()
         if row and row.value in VALID_PROVIDERS:
             return row.value
-    # Fall back to .env default
-    return settings.default_ai_model or "claude"
+    return settings.default_ai_model or "grok"
+
+
+async def get_agent_model() -> str:
+    """Provider for agent chat — falls back to grok if gemini is selected."""
+    provider = await get_active_model()
+    if provider not in AGENT_PROVIDERS:
+        return "grok"
+    return provider
 
 
 async def set_active_model(provider: str) -> None:
@@ -68,7 +79,7 @@ async def generate_text(prompt: str) -> str:
         elif provider == "grok":
             return await _grok(prompt)
         else:
-            return await _claude(prompt)  # safe default
+            return await _grok(prompt)
     except Exception as exc:
         logger.error("AI provider call failed", provider=provider, error=str(exc))
         raise
@@ -107,7 +118,10 @@ async def _gemini(prompt: str) -> str:
     from app.config import settings
     if not settings.gemini_api_key:
         raise RuntimeError("GEMINI_API_KEY not configured")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={settings.gemini_api_key}"
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"gemini-1.5-flash:generateContent?key={settings.gemini_api_key}"
+    )
     body = {"contents": [{"parts": [{"text": prompt}]}]}
     async with httpx.AsyncClient(timeout=20) as client:
         resp = await client.post(url, json=body)

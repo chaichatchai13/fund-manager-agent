@@ -28,10 +28,16 @@ from app.agent.skills.social_intel import (
     TOOL_DEFINITIONS as SOCIAL_TOOLS,
     handle_tool_call as social_handler,
 )
+from app.agent.skills.drop_monitor import (
+    TOOL_DEFINITIONS as MONITOR_TOOLS,
+    handle_tool_call as monitor_handler,
+)
 
 logger = structlog.get_logger(__name__)
 
-ALL_TOOLS = WHEEL_TOOLS + MARKET_TOOLS + TRADING_TOOLS + RESEARCH_TOOLS + SOCIAL_TOOLS
+ALL_TOOLS = (
+    WHEEL_TOOLS + MARKET_TOOLS + TRADING_TOOLS + RESEARCH_TOOLS + SOCIAL_TOOLS + MONITOR_TOOLS
+)
 
 _SKILL_HANDLERS = [
     wheel_handler,
@@ -39,6 +45,7 @@ _SKILL_HANDLERS = [
     trading_handler,
     research_handler,
     social_handler,
+    monitor_handler,
 ]
 
 
