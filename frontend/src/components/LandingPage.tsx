@@ -43,10 +43,10 @@ const features: Feature[] = [
     icon: '⚙️',
   },
   {
-    tag: 'Drop Monitor',
+    tag: 'Put Monitor',
     title: 'Buy the Dip — With Puts',
     description:
-      'Keep a dedicated watchlist and let ThetaFlow watch it all day. When a stock falls 5% or more from the open, it ranks the drops by implied volatility, checks your cash, and creates a one-contract sell-put rule 10–15% out of the money. Review it first in paused mode, or go fully automatic with a fast scan until the order is placed.',
+      'Keep a dedicated watchlist and let ThetaFlow watch it all day. When a stock falls 5% or more from the open, it ranks the drops by implied volatility, checks your cash, and creates a one-contract sell-put rule 10–15% out of the money. Review it first in paused mode, or go fully automatic. Every monitor trade shows up right alongside your own rules.',
     highlights: [
       'Intraday drop trigger (default ≥ 5%)',
       'Ranked by implied volatility',
@@ -56,6 +56,21 @@ const features: Feature[] = [
     ],
     color: '#f0883e',
     icon: '📉',
+  },
+  {
+    tag: 'Call Monitor',
+    title: 'Sell Into Strength — With Covered Calls',
+    description:
+      'ThetaFlow watches every stock you own 100+ shares of. When one jumps 5% or more, it sells covered calls 10–15% above the price on part of your shares, and sells more on each further 5% jump. Each step gets its own strike and expiry, and it never sells more calls than your shares cover.',
+    highlights: [
+      'Watches all holdings with 100+ shares automatically',
+      'Laddered: another call on each further jump',
+      'Choose what % of your shares to sell per jump',
+      'Never sells more calls than your shares cover',
+      'Paused or fully automatic mode',
+    ],
+    color: '#a371f7',
+    icon: '📈',
   },
   {
     tag: 'Autopilot',
@@ -75,7 +90,7 @@ const features: Feature[] = [
     tag: 'Agent Chat',
     title: 'AI Trading Agent',
     description:
-      'Ask questions, run scans, manage the drop monitor, and analyse your portfolio in plain English. The agent has full context of your positions, rules, and live market data. Powered by Claude by default — switch to Grok or OpenAI anytime in Settings.',
+      'Ask questions, run scans, manage the put and call monitors, and analyse your portfolio in plain English. The agent has full context of your positions, rules, and live market data. Powered by Claude by default — switch to Grok or OpenAI anytime in Settings.',
     img: '/screenshots/agent-chat.png',
     highlights: ['Full tool access to account, rules & positions', 'Claude by default', 'Grok or OpenAI selectable in Settings'],
     color: '#ffa657',
@@ -94,7 +109,7 @@ const features: Feature[] = [
 ]
 
 const moreFeatures = [
-  { icon: '🔔', title: 'Push alerts', desc: 'Price alerts and drop-monitor events sent straight to your phone.' },
+  { icon: '🔔', title: 'Push alerts', desc: 'Price alerts and monitor events sent straight to your phone.' },
   { icon: '📱', title: 'Installable app', desc: 'Add ThetaFlow to your iPhone home screen for a full-screen app.' },
   { icon: '🔐', title: 'Private & secure', desc: 'Password login, encrypted Schwab tokens, self-hosted on your own server.' },
   { icon: '🔄', title: 'Reconnect in-app', desc: 'Refresh your Schwab connection from Settings — no terminal needed.' },
@@ -159,7 +174,7 @@ export function LandingPage({ onSignIn }: { onSignIn: () => void }) {
         </h1>
         <p style={{ fontSize: 18, color: '#8b949e', maxWidth: 540, margin: '0 auto 36px', lineHeight: 1.7 }}>
           ThetaFlow sells puts and covered calls automatically using your Schwab account.
-          Set your rules once — ThetaFlow handles scanning, dip-buying with puts, taking profit, and rolling every trade.
+          Set your rules once — ThetaFlow handles scanning, selling puts on dips, selling calls into strength, taking profit, and rolling every trade.
         </p>
         <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
           <button
@@ -291,7 +306,7 @@ export function LandingPage({ onSignIn }: { onSignIn: () => void }) {
             {[
               { step: '01', title: 'Connect Schwab', desc: 'Link your Schwab brokerage account via secure OAuth. ThetaFlow only places trades you authorise through rules.' },
               { step: '02', title: 'Create Rules', desc: 'Define your strategy: symbols, DTE range, premium target, position size, profit target, and stop loss.' },
-              { step: '03', title: 'Collect Premium', desc: 'ThetaFlow scans every 15 minutes, watches your list for big drops, places orders, takes profit, and rolls ITM positions automatically.' },
+              { step: '03', title: 'Collect Premium', desc: 'ThetaFlow scans every 15 minutes, sells puts on big drops and covered calls on big jumps, takes profit, and rolls ITM positions automatically.' },
             ].map((item) => (
               <div key={item.step} style={{
                 flex: '1 1 220px', background: '#0d1117', border: '1px solid #30363d',

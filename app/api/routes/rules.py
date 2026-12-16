@@ -67,8 +67,8 @@ async def toggle_rule(rule_id: str, db: AsyncSession = Depends(get_db)):
     rule.enabled = not rule.enabled
     await db.commit()
     await db.refresh(rule)
-    # Drop-monitor rules: activating starts an immediate scan + fast scan until the order is placed
-    if rule.enabled and (rule.name or "").startswith("Drop Monitor"):
+    # Monitor rules: activating starts an immediate scan + fast scan until the order is placed
+    if rule.enabled and getattr(rule, "source", "manual") in ("drop_monitor", "call_monitor"):
         symbol = (rule.symbols or [{}])[0].get("symbol") if rule.symbols else None
         from app.services.drop_monitor_service import drop_monitor_service
         await drop_monitor_service.on_rule_activated(rule.id, symbol)

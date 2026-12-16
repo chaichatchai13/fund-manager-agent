@@ -51,6 +51,8 @@ export interface SellPutRule {
   last_error: string | null
   last_error_at: string | null
   last_scan_note: string | null
+  /** "manual" | "drop_monitor" | "call_monitor" */
+  source?: string
   last_scanned_at: string | null
 }
 

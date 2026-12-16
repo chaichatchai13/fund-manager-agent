@@ -70,6 +70,8 @@ class FakeSession:
 
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
+    # Never touch a real database from unit tests
+    monkeypatch.setattr(dm, "AsyncSessionLocal", lambda: FakeSession())
     dm._fast_scan_rules.clear()
     monkeypatch.setattr(DropMonitorService, "log_event", _noop_async)
     monkeypatch.setattr(DropMonitorService, "_remove_fast_scan_job", lambda self: None)
@@ -106,6 +108,7 @@ async def test_existing_monitor_rule_is_resized(monkeypatch):
     old = SimpleNamespace(
         id="r1", enabled=False, position_size_mode="pct", position_size_pct=0.95,
         position_size_contracts=None, max_open_positions=3,
+        source="drop_monitor", symbols=[{"symbol": "TSLA", "priority": 1}],
     )
     monkeypatch.setattr(dm, "AsyncSessionLocal", lambda: FakeSession(existing_rule=old))
 
@@ -169,13 +172,15 @@ async def test_old_closed_position_does_not_end_fast_scan(monkeypatch):
     assert "r1" in dm._fast_scan_rules
 
 
-async def test_new_position_ends_fast_scan(monkeypatch):
+async def test_new_position_ends_fast_scan_and_switches_rule_off(monkeypatch):
     _start("r1", known={"old-pos"})
-    session = FakeSession(rules={"r1": SimpleNamespace(enabled=True)}, position_ids={"r1": ["old-pos", "new-pos"]})
+    rule = SimpleNamespace(enabled=True)
+    session = FakeSession(rules={"r1": rule}, position_ids={"r1": ["old-pos", "new-pos"]})
     monkeypatch.setattr(dm, "AsyncSessionLocal", lambda: session)
 
     await DropMonitorService().check_fast_scan_completion()
     assert "r1" not in dm._fast_scan_rules
+    assert rule.enabled is False  # one-shot: one trigger → one order
 
 
 async def test_disabled_rule_ends_fast_scan(monkeypatch):
@@ -187,13 +192,26 @@ async def test_disabled_rule_ends_fast_scan(monkeypatch):
     assert "r1" not in dm._fast_scan_rules
 
 
-async def test_fast_scan_times_out(monkeypatch):
+async def test_fast_scan_times_out_and_expires_trigger(monkeypatch):
     _start("r1", minutes_ago=FAST_SCAN_MAX_MINUTES + 1)
-    session = FakeSession(rules={"r1": SimpleNamespace(enabled=True)})
+    rule = SimpleNamespace(enabled=True)
+    session = FakeSession(rules={"r1": rule})
     monkeypatch.setattr(dm, "AsyncSessionLocal", lambda: session)
 
     await DropMonitorService().check_fast_scan_completion()
     assert "r1" not in dm._fast_scan_rules
+    assert rule.enabled is False
+
+
+async def test_new_drop_rule_uses_otm_strike_band(monkeypatch):
+    session = FakeSession()
+    monkeypatch.setattr(dm, "AsyncSessionLocal", lambda: session)
+
+    await DropMonitorService()._create_sell_put_rule({"symbol": "TSLA", "price": 200.0}, _cfg())
+
+    rule = session.added[0]
+    assert (rule.strike_min, rule.strike_max) == (170.0, 180.0)  # 10–15% below $200
+    assert rule.source == "drop_monitor"
 
 
 async def test_fast_scan_only_scans_monitor_rules(monkeypatch):
@@ -219,7 +237,7 @@ async def test_activation_skips_immediate_scan_when_market_closed(monkeypatch):
         scanned.append(rule_id)
         return []
 
-    async def no_fast(self, rule_id):
+    async def no_fast(self, rule_id, monitor="drop"):
         return None
 
     import app.scheduler.jobs as jobs

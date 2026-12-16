@@ -1,11 +1,13 @@
-"""Agent tools for drop-monitor awareness and control."""
+"""Agent tools for drop-monitor (sell puts) and call-monitor (covered calls) awareness and control."""
 from typing import Any
+
+from app.services.drop_monitor_service import EXIT_FIELDS
 
 TOOL_DEFINITIONS = [
     {
         "name": "get_drop_monitor_status",
         "description": (
-            "Get drop-monitor config, watchlist, fast-scan status, and recent activity. "
+            "Get the Put Monitor (code name drop monitor) config, watchlist, fast-scan status, and recent activity. "
             "Use this to answer questions about what the monitor/scheduler is doing."
         ),
         "input_schema": {
@@ -64,6 +66,11 @@ TOOL_DEFINITIONS = [
                 "interval_minutes": {"type": "integer"},
                 "fast_scan_interval_minutes": {"type": "integer", "minimum": 1, "maximum": 15},
                 "bid_ask_fill_pct": {"type": "number"},
+                "profit_target_pct": {"type": "number", "description": "0.75 = buy back at 75% profit"},
+                "stop_loss_pct": {"type": ["number", "null"], "description": "Buy back if option costs this × premium (e.g. 2). null = off"},
+                "itm_action": {"type": "string", "enum": ["let_assign", "roll"]},
+                "roll_when_dte": {"type": "integer"},
+                "roll_target_weeks": {"type": "integer"},
             },
             "required": [],
         },
@@ -87,6 +94,50 @@ TOOL_DEFINITIONS = [
             "required": ["rule_id"],
         },
     },
+    {
+        "name": "get_call_monitor_status",
+        "description": (
+            "Get covered-call jump monitor settings, eligible holdings (≥100 shares) with "
+            "covered/free lots and next trigger price, and recent activity."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"activity_limit": {"type": "integer", "default": 20}},
+            "required": [],
+        },
+    },
+    {
+        "name": "update_call_monitor_config",
+        "description": (
+            "Update covered-call jump monitor settings. Triggers when a ≥100-share holding rises "
+            "jump_pct (default 5) above the open, then another jump_pct above each trigger (ladder). "
+            "allocation_pct (default 50) = % of the holding's 100-share lots sold per trigger. "
+            "Strikes otm_pct_min–otm_pct_max % above price; DTE in weeks. "
+            "mode='paused' (default) leaves rules off for review; 'automatic' trades immediately. "
+            "enabled defaults to false — confirm with the user before enabling or switching to automatic."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "enabled": {"type": "boolean"},
+                "jump_pct": {"type": "number"},
+                "otm_pct_min": {"type": "number"},
+                "otm_pct_max": {"type": "number"},
+                "dte_min_weeks": {"type": "integer"},
+                "dte_max_weeks": {"type": "integer"},
+                "allocation_pct": {"type": "number", "minimum": 1, "maximum": 100},
+                "mode": {"type": "string", "enum": ["paused", "automatic"]},
+                "interval_minutes": {"type": "integer"},
+                "bid_ask_fill_pct": {"type": "number"},
+                "profit_target_pct": {"type": "number", "description": "0.75 = buy back at 75% profit"},
+                "stop_loss_pct": {"type": ["number", "null"], "description": "Buy back if option costs this × premium (e.g. 2). null = off"},
+                "itm_action": {"type": "string", "enum": ["let_assign", "roll"]},
+                "roll_when_dte": {"type": "integer"},
+                "roll_target_weeks": {"type": "integer"},
+            },
+            "required": [],
+        },
+    },
 ]
 
 
@@ -108,6 +159,7 @@ async def handle_tool_call(name: str, input: dict[str, Any]) -> Any:
                 "interval_minutes": cfg.interval_minutes,
                 "fast_scan_interval_minutes": cfg.fast_scan_interval_minutes,
                 "bid_ask_fill_pct": cfg.bid_ask_fill_pct,
+                **{f: getattr(cfg, f) for f in EXIT_FIELDS},
             },
             "watchlist": await drop_monitor_service.list_watchlist(),
             "fast_scan": drop_monitor_service.get_fast_scan_status(),
@@ -133,6 +185,7 @@ async def handle_tool_call(name: str, input: dict[str, Any]) -> Any:
             "otm_pct_max": cfg.otm_pct_max,
             "dte_min_weeks": cfg.dte_min_weeks,
             "dte_max_weeks": cfg.dte_max_weeks,
+            **{f: getattr(cfg, f) for f in EXIT_FIELDS},
         }
 
     if name == "run_drop_monitor_now":
@@ -144,4 +197,34 @@ async def handle_tool_call(name: str, input: dict[str, Any]) -> Any:
             return {"error": "Rule not found"}
         return {"ok": True, "rule_id": rule.id, "enabled": rule.enabled}
 
+    if name == "get_call_monitor_status":
+        from app.services.call_monitor_service import call_monitor_service
+        cfg = await call_monitor_service.get_or_create_config()
+        limit = int(input.get("activity_limit") or 20)
+        return {
+            "config": _call_cfg(cfg),
+            "holdings": await call_monitor_service.holdings_overview(),
+            "recent_activity": await drop_monitor_service.recent_activity(limit=limit, monitor="call"),
+        }
+
+    if name == "update_call_monitor_config":
+        from app.services.call_monitor_service import call_monitor_service
+        return _call_cfg(await call_monitor_service.update_config(input))
+
     return None
+
+
+def _call_cfg(cfg) -> dict:
+    return {
+        "enabled": cfg.enabled,
+        "jump_pct": cfg.jump_pct,
+        "otm_pct_min": cfg.otm_pct_min,
+        "otm_pct_max": cfg.otm_pct_max,
+        "dte_min_weeks": cfg.dte_min_weeks,
+        "dte_max_weeks": cfg.dte_max_weeks,
+        "allocation_pct": cfg.allocation_pct,
+        "mode": cfg.mode,
+        "interval_minutes": cfg.interval_minutes,
+        "bid_ask_fill_pct": cfg.bid_ask_fill_pct,
+        **{f: getattr(cfg, f) for f in EXIT_FIELDS},
+    }

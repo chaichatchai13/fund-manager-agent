@@ -27,73 +27,16 @@ TOOL_DEFINITIONS = [
         "input_schema": {"type": "object", "properties": {}, "required": []},
     },
     {
-        "name": "create_rule",
-        "description": (
-            "Create a new trading rule for either Sell Put or Covered Call strategy. "
-            "strategy_type must be 'SELL_PUT' or 'SELL_COVERED_CALL'. "
-            "For premium: use min_premium_mode='pct' with min_premium_pct (% of stock price, e.g. 5.0 = 5%) "
-            "OR min_premium_mode='dollar' with min_premium_dollar (fixed $ amount, e.g. 2.0). "
-            "For position size: use position_size_mode='pct' with position_size_pct (fraction of buying power, e.g. 0.05 = 5%) "
-            "OR position_size_mode='contracts' with position_size_contracts (fixed integer count). "
-            "Covered calls require 100 shares per contract; position_size_contracts is capped by shares_owned ÷ 100."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "description": "Rule name, e.g. 'IREN Covered Call'"},
-                "strategy_type": {
-                    "type": "string",
-                    "enum": ["SELL_PUT", "SELL_COVERED_CALL"],
-                    "description": "SELL_PUT = sell cash-secured puts; SELL_COVERED_CALL = sell calls against existing shares",
-                    "default": "SELL_PUT",
-                },
-                "symbols": {
-                    "type": "array",
-                    "items": {"type": "object", "properties": {"symbol": {"type": "string"}, "priority": {"type": "integer"}}, "required": ["symbol", "priority"]},
-                    "description": "List of {symbol, priority} entries. Lower priority number = traded first.",
-                },
-                "min_dte": {"type": "integer", "default": 30},
-                "max_dte": {"type": "integer", "default": 45},
-                # Premium settings
-                "min_premium_mode": {
-                    "type": "string", "enum": ["pct", "dollar"], "default": "pct",
-                    "description": "'pct' = % of stock price; 'dollar' = fixed $ amount",
-                },
-                "min_premium_pct": {"type": "number", "description": "Min premium as % of stock price (used when mode='pct'). E.g. 5.0 = 5%"},
-                "min_premium_dollar": {"type": "number", "description": "Min premium in $ (used when mode='dollar'). E.g. 2.0 = $2.00"},
-                "max_premium_pct": {"type": "number", "description": "Optional upper bound on premium % of stock price"},
-                # Filters
-                "min_daily_drop_pct": {"type": "number", "description": "Only scan if stock drops >= X% today. Null = always scan. Only applies to SELL_PUT."},
-                "max_daily_drop_pct": {"type": "number"},
-                # Profit management
-                "profit_target_pct": {"type": "number", "description": "Close at X% profit, e.g. 0.75 = 75%", "default": 0.75},
-                "profit_approach_pct": {"type": "number", "description": "Place advance GTC order when unrealized profit reaches this %. E.g. 0.60"},
-                "stop_loss_pct": {"type": "number", "description": "Close if current price >= entry × stop_loss_pct. E.g. 2.0"},
-                # Position sizing
-                "max_open_positions": {"type": "integer", "default": 5},
-                "position_size_mode": {
-                    "type": "string", "enum": ["pct", "contracts"], "default": "pct",
-                    "description": "'pct' = % of buying power (SELL_PUT) or % of available contracts (SELL_COVERED_CALL); 'contracts' = fixed count",
-                },
-                "position_size_pct": {"type": "number", "description": "Fraction of buying power per trade, e.g. 0.05 = 5% (used when mode='pct')"},
-                "position_size_contracts": {"type": "integer", "description": "Fixed number of contracts (used when mode='contracts'). Capped by shares ÷ 100 for covered calls."},
-                "max_position_size_usd": {"type": "number"},
-                "scan_interval_minutes": {"type": "integer", "default": 15},
-            },
-            "required": ["name", "symbols"],
-        },
-    },
-    {
         "name": "update_rule",
-        "description": "Update fields on an existing trading rule. Supports all fields from create_rule.",
+        "description": (
+            "Update settings on an existing trading rule (it can't change the rule's symbols or strategy, and new rules can't be created — they come from the Put/Call Monitors). Changes to Put/Call Monitor rules are overwritten by the monitor card on its next save or trigger."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "rule_id": {"type": "string"},
                 "name": {"type": "string"},
                 "enabled": {"type": "boolean"},
-                "strategy_type": {"type": "string", "enum": ["SELL_PUT", "SELL_COVERED_CALL"]},
-                "symbols": {"type": "array"},
                 "min_dte": {"type": "integer"},
                 "max_dte": {"type": "integer"},
                 "min_premium_mode": {"type": "string", "enum": ["pct", "dollar"]},
@@ -146,7 +89,11 @@ TOOL_DEFINITIONS = [
     },
     {
         "name": "manually_close_position",
-        "description": "Manually close a position by placing a buy-to-close order at a specified limit price.",
+        "description": (
+            "Close a position the user asked to close by placing a buy-to-close limit order. "
+            "Cancels any working exit order first so it never buys back twice. "
+            "Always confirm the position and price with the user before calling."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {
@@ -240,7 +187,6 @@ TOOL_DEFINITIONS = [
 
 _HANDLER_MAP = {
     "list_rules": "_list_rules",
-    "create_rule": "_create_rule",
     "update_rule": "_update_rule",
     "enable_rule": "_enable_disable_rule",
     "disable_rule": "_enable_disable_rule",
@@ -300,43 +246,11 @@ async def _list_rules(_: str, __: dict) -> list:
     ]
 
 
-async def _create_rule(_: str, inp: dict) -> dict:
-    from app.models.rule import SellPutRule
-    strategy_type = inp.get("strategy_type", "SELL_PUT")
-    min_premium_mode = inp.get("min_premium_mode", "pct")
-    position_size_mode = inp.get("position_size_mode", "pct")
-
-    rule = SellPutRule(
-        name=inp["name"],
-        strategy_type=strategy_type,
-        symbols=inp.get("symbols", []),
-        min_dte=inp.get("min_dte", 30),
-        max_dte=inp.get("max_dte", 45),
-        min_premium_mode=min_premium_mode,
-        min_premium_pct=inp.get("min_premium_pct", 1.0),
-        min_premium_dollar=inp.get("min_premium_dollar") if min_premium_mode == "dollar" else None,
-        max_premium_pct=inp.get("max_premium_pct"),
-        min_daily_drop_pct=inp.get("min_daily_drop_pct") if strategy_type == "SELL_PUT" else None,
-        max_daily_drop_pct=inp.get("max_daily_drop_pct") if strategy_type == "SELL_PUT" else None,
-        profit_target_pct=inp.get("profit_target_pct", 0.75),
-        profit_approach_pct=inp.get("profit_approach_pct"),
-        stop_loss_pct=inp.get("stop_loss_pct"),
-        max_open_positions=inp.get("max_open_positions", 5),
-        position_size_mode=position_size_mode,
-        position_size_pct=inp.get("position_size_pct", 0.05),
-        position_size_contracts=inp.get("position_size_contracts") if position_size_mode == "contracts" else None,
-        max_position_size_usd=inp.get("max_position_size_usd"),
-        scan_interval_minutes=inp.get("scan_interval_minutes", 15),
-    )
-    async with AsyncSessionLocal() as db:
-        db.add(rule)
-        await db.commit()
-        await db.refresh(rule)
-    return {"id": rule.id, "message": f"Rule '{rule.name}' created — strategy: {strategy_type}"}
-
-
 async def _update_rule(_: str, inp: dict) -> dict:
     rule_id = inp.pop("rule_id")
+    # Repointing a rule at new symbols/strategy would amount to creating a new rule
+    for locked in ("symbols", "strategy_type", "source", "id"):
+        inp.pop(locked, None)
     async with AsyncSessionLocal() as db:
         rule = await db.get(SellPutRule, rule_id)
         if not rule:
@@ -378,6 +292,13 @@ async def _list_positions(_: str, inp: dict) -> list:
             query = query.where(OptionPosition.status == status_filter)
         result = await db.execute(query)
         positions = result.scalars().all()
+        rule_ids = {p.rule_id for p in positions if p.rule_id}
+        rules = {}
+        if rule_ids:
+            rr = await db.execute(select(SellPutRule).where(SellPutRule.id.in_(rule_ids)))
+            rules = {r.id: r for r in rr.scalars().all()}
+
+    source_label = {"drop_monitor": "Put Monitor", "call_monitor": "Call Monitor", "manual": "My rule"}
 
     return [
         {
@@ -387,6 +308,9 @@ async def _list_positions(_: str, inp: dict) -> list:
             "total_credit": p.total_credit, "current_price": p.current_price,
             "unrealized_pnl": p.unrealized_pnl, "status": p.status,
             "opened_at": str(p.opened_at),
+            "rule_name": rules[p.rule_id].name if p.rule_id in rules else None,
+            "opened_by": source_label.get(getattr(rules.get(p.rule_id), "source", None) or "manual", "My rule")
+            if p.rule_id in rules else "Unknown / manual",
         }
         for p in positions
     ]
@@ -412,27 +336,11 @@ async def _get_position_detail(_: str, inp: dict) -> dict:
 
 
 async def _manually_close_position(_: str, inp: dict) -> dict:
-    position_id = inp["position_id"]
-    async with AsyncSessionLocal() as db:
-        position = await db.get(OptionPosition, position_id)
-    if not position:
-        return {"error": "Position not found"}
-    if position.status not in ("OPEN", "CLOSING"):
-        return {"error": f"Position status is {position.status}, cannot close"}
-
-    limit_price = inp.get("limit_price") or position.current_price or position.premium_received * 0.25
-    limit_price = round(float(limit_price), 2)
-
-    from app.services.order_manager import order_manager
-    from app.services.position_manager import position_manager
-    order = await order_manager.place_buy_to_close(
-        option_symbol=position.option_symbol,
-        quantity=position.contracts,
-        limit_price=limit_price,
-        position_id=position_id,
-    )
-    await position_manager.mark_closing(position_id, order.id)
-    return {"message": f"BTC order placed at ${limit_price}", "order_id": order.id}
+    from app.services.manual_close import ManualCloseError, close_position_now
+    try:
+        return await close_position_now(inp["position_id"], inp.get("limit_price"))
+    except ManualCloseError as exc:
+        return {"error": str(exc)}
 
 
 async def _list_orders(_: str, inp: dict) -> list:

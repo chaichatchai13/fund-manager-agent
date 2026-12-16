@@ -63,24 +63,10 @@ async def roll_position(position_id: str):
 
 
 @router.post("/{position_id}/close")
-async def close_position(
-    position_id: str, body: ClosePositionRequest, db: AsyncSession = Depends(get_db)
-):
-    position = await db.get(OptionPosition, position_id)
-    if not position:
-        raise HTTPException(status_code=404, detail="Position not found")
-    if position.status not in ("OPEN", "CLOSING"):
-        raise HTTPException(status_code=400, detail=f"Cannot close position with status {position.status}")
-
-    limit_price = body.limit_price or position.current_price or round(position.premium_received * 0.25, 2)
-
-    from app.services.order_manager import order_manager
-    from app.services.position_manager import position_manager
-    order = await order_manager.place_buy_to_close(
-        option_symbol=position.option_symbol,
-        quantity=position.contracts,
-        limit_price=round(float(limit_price), 2),
-        position_id=position_id,
-    )
-    await position_manager.mark_closing(position_id, order.id)
-    return {"message": f"BTC order placed at ${limit_price}", "order_id": order.id}
+async def close_position(position_id: str, body: ClosePositionRequest):
+    from app.services.manual_close import ManualCloseError, close_position_now
+    try:
+        return await close_position_now(position_id, body.limit_price)
+    except ManualCloseError as exc:
+        status = 404 if str(exc) == "Position not found" else 400
+        raise HTTPException(status_code=status, detail=str(exc))

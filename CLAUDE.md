@@ -186,7 +186,7 @@ def upgrade() -> None:
     with op.batch_alter_table('sell_put_rules') as batch_op:
         batch_op.add_column(sa.Column('new_col', sa.String(20), nullable=False, server_default='default'))
 ```
-- Migration chain: `base → 002 … 012_rule_scan_note → 013_drop_monitor → 014_fast_scan_interval (head)`
+- Migration chain: `base → 002 … 012_rule_scan_note → 013_drop_monitor → 014_fast_scan_interval → 015_call_monitor (head)`
 - After adding a column to an ORM model, always create a migration — don't rely on `create_all`.
 - Fresh DB detection: `docker-entrypoint.sh` checks for `alembic_version` table — if missing, runs `create_tables()` then `alembic stamp head` instead of `alembic upgrade head`.
 
@@ -197,7 +197,8 @@ def upgrade() -> None:
 | Service | Responsibility |
 |---|---|
 | `scan_service` | Runs RulesEngine → places sell-to-open orders → creates position records |
-| `drop_monitor_service` | Watches a dedicated watchlist for intraday drops → creates "Drop Monitor — SYMBOL" sell-put rules (1 contract each) → fast scan (every `fast_scan_interval_minutes`, 1–15, default 1) of only those rules until the order is placed |
+| `drop_monitor_service` | Watches a dedicated watchlist for intraday drops → creates "Put Monitor — SYMBOL" sell-put rules (1 contract each). Also owns the shared monitor machinery: fast scan, one-shot switch-off, activity log |
+| `call_monitor_service` | Watches ≥100-share holdings for intraday jumps → creates/updates "Call Monitor — SYMBOL" covered-call rules, laddered (another `jump_pct` per step), sized by `allocation_pct` of free lots |
 | `profit_manager` | Monitors open positions for profit target / stop-loss → places BTC orders |
 | `roll_manager` | Detects ITM positions past DTE threshold → BTC current, STO new OTM at closest premium |
 | `position_reconciler` | Schwab sync: marks CLOSED/EXPIRED/deletes phantoms based on live account |
@@ -232,10 +233,20 @@ ITM definition:
 - Short CALL (covered call): `stock_price > strike`
 - Short PUT: `stock_price < strike`
 
-### Drop Monitor
-- Config lives in `monitor_config` (one row); defaults in `DEFAULT_MONITOR_CONFIG`. Default `mode="paused"` — rules are created disabled until the user turns them on. `mode="automatic"` creates enabled rules that trade immediately.
-- Monitor rules are identified by the name prefix `Drop Monitor — SYMBOL`. Don't rename them in the UI.
-- Monitor rules always use `position_size_mode="contracts"` with `MONITOR_CONTRACTS_PER_RULE` (1). Never size them as a % of buying power.
+### Monitors (Put Monitor → sell puts, Call Monitor → covered calls)
+- The UI calls them **Put Monitor** and **Call Monitor**. The put monitor keeps its code name `drop_monitor` (service, API `/api/drop-monitor/*`, tables, `source="drop_monitor"`, agent tool names) — rename only user-facing text.
+- UI lives at the top of the Rules tab (`components/MonitorCards.tsx`); monitor rules appear in the rules list with a source badge.
+- Configs: `monitor_config` (drop, defaults `DEFAULT_MONITOR_CONFIG`) and `call_monitor_config` (call, defaults `DEFAULT_CALL_CONFIG`, **off by default**). Both default to `mode="paused"`.
+- Monitor rules are identified by `SellPutRule.source` (`"drop_monitor"` / `"call_monitor"`) + their single symbol — use `find_monitor_rule()`, never the name.
+- Monitor rules are **one-shot**: `check_fast_scan_completion` switches the rule off once a new position appears (or after `FAST_SCAN_MAX_MINUTES`). Profit/roll managers don't depend on `rule.enabled`.
+- Strike range comes from the OTM % band at trigger time (`put_strike_band` / `call_strike_band` → `strike_min`/`strike_max`). The engine does not read `min_strike_otm_pct`.
+- Drop rules always use `position_size_mode="contracts"` with `MONITOR_CONTRACTS_PER_RULE` (1). Never size them as a % of buying power.
+- Call rules use `contracts_per_trigger(total_lots, allocation_pct)` capped by free lots, and `max_open_positions = open + 1` (set again on activation). The engine skips its one-position-per-symbol check for call-monitor rules so the ladder can hold several calls.
+- Covered-call sizing in the engine subtracts short calls already open on the underlying (`app/rules/holdings.py`) — keep it that way, or a rule could sell uncovered calls.
+- Call ladder state (`call_monitor_state`) is per symbol per ET trading day: base = open, then each trigger price.
+- Exit settings (`profit_target_pct`, `stop_loss_pct`, `itm_action`, `roll_when_dte`, `roll_target_weeks`) live on each monitor config. They're applied to every rule the monitor creates (`apply_exit_settings`), and saving them propagates to all of that monitor's rules (`propagate_exit_settings`), so the card is the source of truth. `stop_loss_pct` is a multiple of the premium; ≤1 is normalized to None (off).
+- New rules come **only** from the monitors: the Rules tab has no "New Rule" button and the agent has no `create_rule` tool (its `update_rule` can't change symbols/strategy either). `POST /api/rules` still exists for the API. Existing manual rules can still be edited, toggled and deleted.
+- Manual close (Positions **Close** button and the agent's `manually_close_position`) goes through `app/services/manual_close.close_position_now`, which cancels a working exit order before placing the BTC and refuses if the cancel fails — never place a BTC around it.
 - Fast scan runs as its own job (`drop_monitor_fast_scan_job`) that scans only the monitor rules, every `monitor_config.fast_scan_interval_minutes` (clamped 1–15 by `clamp_fast_scan_interval`; changing it reschedules a running job). Never reschedule the global `scan_job` for this. It stops when a new position appears, the rule is disabled, or after `FAST_SCAN_MAX_MINUTES`.
 - Fast-scan state is in memory: a restart clears it (the rule stays enabled and is picked up by the normal scan).
 
@@ -260,4 +271,4 @@ ITM definition:
 - **Don't store raw Anthropic SDK objects** in message lists — call `.model_dump()` first
 - **Don't use `get_db` in services** — only in FastAPI route handlers
 - **Don't skip the 3-second poll after order placement** in scan_service — that's what prevents phantom positions
-- **Don't change the global `scan_job` interval from feature code** — add a dedicated job (see Drop Monitor)
+- **Don't change the global `scan_job` interval from feature code** — add a dedicated job (see Monitors)

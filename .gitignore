@@ -12,3 +12,8 @@ __pycache__/
 frontend/node_modules/
 frontend/dist/
 .DS_Store
+
+# Landing-page screenshots show real account data — keep out of the public repo.
+# Copy them to the server before building (see README → Landing page screenshots).
+frontend/public/screenshots/
+frontend/public/img.png

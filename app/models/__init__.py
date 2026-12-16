@@ -8,7 +8,9 @@ from app.models.schwab_token import SchwabToken
 from app.models.alert import PriceAlert
 from app.models.social_watchlist import SocialWatchlist, SocialLastChecked, SocialPost
 from app.models.push_subscription import PushSubscription
-from app.models.drop_monitor import MonitorWatchlistSymbol, MonitorConfig, MonitorActivityLog
+from app.models.drop_monitor import (
+    MonitorWatchlistSymbol, MonitorConfig, MonitorActivityLog, CallMonitorConfig, CallMonitorState,
+)
 from app.models.app_settings import AppSettings
 
 __all__ = [
@@ -27,5 +29,7 @@ __all__ = [
     "MonitorWatchlistSymbol",
     "MonitorConfig",
     "MonitorActivityLog",
+    "CallMonitorConfig",
+    "CallMonitorState",
     "AppSettings",
 ]
