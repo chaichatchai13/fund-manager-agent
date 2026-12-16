@@ -127,5 +127,6 @@ class SellPutRuleResponse(BaseModel):
     last_error_at: datetime | None
     last_scan_note: str | None
     last_scanned_at: datetime | None
+    source: str = "manual"
     created_at: datetime
     updated_at: datetime

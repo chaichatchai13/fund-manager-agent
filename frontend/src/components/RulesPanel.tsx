@@ -1,5 +1,20 @@
 import React, { useEffect, useState } from 'react'
 import type { SellPutRule } from '../types'
+import { MonitorsSection } from './MonitorCards'
+
+type RuleFilter = 'all' | 'manual' | 'drop_monitor' | 'call_monitor'
+
+const FILTERS: { id: RuleFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'manual', label: 'My rules' },
+  { id: 'drop_monitor', label: '📉 Put monitor' },
+  { id: 'call_monitor', label: '📈 Call monitor' },
+]
+
+const SOURCE_BADGE: Record<string, { label: string; color: string; bg: string }> = {
+  drop_monitor: { label: 'PUT MONITOR', color: '#f0883e', bg: '#2d1d0e' },
+  call_monitor: { label: 'CALL MONITOR', color: '#a371f7', bg: '#231a3a' },
+}
 
 const CARD: React.CSSProperties = {
   background: '#161b22',
@@ -21,8 +36,8 @@ function useIsMobile(bp = 768) {
 export function RulesPanel() {
   const [rules, setRules] = useState<SellPutRule[]>([])
   const [loading, setLoading] = useState(true)
-  const [showCreate, setShowCreate] = useState(false)
   const [editingRule, setEditingRule] = useState<SellPutRule | null>(null)
+  const [filter, setFilter] = useState<RuleFilter>('all')
   const isMobile = useIsMobile()
 
   const fetchRules = async () => {
@@ -56,21 +71,35 @@ export function RulesPanel() {
     setTimeout(fetchRules, 5000)
   }
 
+  const counts: Record<RuleFilter, number> = {
+    all: rules.length,
+    manual: rules.filter((r) => (r.source ?? 'manual') === 'manual').length,
+    drop_monitor: rules.filter((r) => r.source === 'drop_monitor').length,
+    call_monitor: rules.filter((r) => r.source === 'call_monitor').length,
+  }
+  const visible = filter === 'all' ? rules : rules.filter((r) => (r.source ?? 'manual') === filter)
+
   return (
+    <>
+    <MonitorsSection onRulesChanged={fetchRules} />
     <div style={CARD}>
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 20px', borderBottom: '1px solid #30363d' }}>
-        <h2 style={{ color: '#e6edf3', fontWeight: 600, fontSize: 15, margin: 0 }}>Trading Rules</h2>
-        <button
-          onClick={() => setShowCreate(true)}
-          style={{
-            background: '#1f6feb', color: '#fff', border: 'none', borderRadius: 6,
-            padding: '6px 14px', fontSize: 13, fontWeight: 600, cursor: 'pointer',
-            fontFamily: 'inherit',
-          }}
-        >
-          + New Rule
-        </button>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 20px', borderBottom: '1px solid #30363d', gap: 12, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <h2 style={{ color: '#e6edf3', fontWeight: 600, fontSize: 15, margin: 0 }}>Trading Rules</h2>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {FILTERS.map((f) => (
+              <button key={f.id} onClick={() => setFilter(f.id)} style={{
+                background: filter === f.id ? '#1f6feb22' : 'transparent',
+                border: `1px solid ${filter === f.id ? '#1f6feb' : '#30363d'}`,
+                color: filter === f.id ? '#58a6ff' : '#8b949e',
+                borderRadius: 14, padding: '3px 10px', fontSize: 12, cursor: 'pointer', fontFamily: 'inherit',
+              }}>
+                {f.label} ({counts[f.id]})
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       {loading && (
@@ -81,17 +110,23 @@ export function RulesPanel() {
 
       {!loading && rules.length === 0 && (
         <div style={{ padding: '32px 20px', textAlign: 'center', color: '#484f58', fontSize: 13 }}>
-          No rules yet. Create one or ask the agent to set one up.
+          No rules yet. Turn on the Put Monitor or Call Monitor above — they create rules for you.
         </div>
       )}
 
-      {!loading && rules.length > 0 && (
+      {!loading && rules.length > 0 && visible.length === 0 && (
+        <div style={{ padding: '32px 20px', textAlign: 'center', color: '#484f58', fontSize: 13 }}>
+          No rules in this view yet.
+        </div>
+      )}
+
+      {!loading && visible.length > 0 && (
         <div>
-          {rules.map((rule, idx) => (
+          {visible.map((rule, idx) => (
             <RuleRow
               key={rule.id}
               rule={rule}
-              isLast={idx === rules.length - 1}
+              isLast={idx === visible.length - 1}
               onToggle={() => toggleRule(rule)}
               onEdit={() => setEditingRule(rule)}
               onDelete={() => deleteRule(rule.id)}
@@ -99,15 +134,6 @@ export function RulesPanel() {
             />
           ))}
         </div>
-      )}
-
-      {/* Create modal */}
-      {showCreate && (
-        <RuleFormModal
-          isMobile={isMobile}
-          onSaved={() => { setShowCreate(false); fetchRules() }}
-          onCancel={() => setShowCreate(false)}
-        />
       )}
 
       {/* Edit modal */}
@@ -120,6 +146,7 @@ export function RulesPanel() {
         />
       )}
     </div>
+    </>
   )
 }
 
@@ -182,6 +209,14 @@ function RuleRow({
             ) : (
               <span style={{ background: '#1a3028', color: '#3fb950', fontSize: 10, padding: '1px 6px', borderRadius: 4, fontWeight: 600, letterSpacing: '0.02em' }}>
                 PUT
+              </span>
+            )}
+            {rule.source && SOURCE_BADGE[rule.source] && (
+              <span title="Created by a monitor — switches itself off after placing its order" style={{
+                background: SOURCE_BADGE[rule.source].bg, color: SOURCE_BADGE[rule.source].color,
+                fontSize: 10, padding: '1px 6px', borderRadius: 4, fontWeight: 600, letterSpacing: '0.02em',
+              }}>
+                {SOURCE_BADGE[rule.source].label}
               </span>
             )}
             {!rule.enabled && (

@@ -1,5 +1,5 @@
 """
-Drop Monitor — watches a dedicated symbol list for intraday drops, ranks by IV,
+Put Monitor (code name: drop monitor) — watches a dedicated symbol list for intraday drops, ranks by IV,
 and creates sell-put rules via the existing rules/scan pipeline.
 
 Modes:
@@ -27,8 +27,97 @@ from app.models.position import OptionPosition
 
 logger = structlog.get_logger(__name__)
 
-# Every monitor-created rule trades exactly this many contracts.
+# Every drop-monitor rule trades exactly this many contracts.
 MONITOR_CONTRACTS_PER_RULE = 1
+
+DROP_SOURCE = "drop_monitor"
+CALL_SOURCE = "call_monitor"
+MONITOR_SOURCES = (DROP_SOURCE, CALL_SOURCE)
+
+
+def put_strike_band(price: float, otm_min_pct: float, otm_max_pct: float) -> tuple[float | None, float | None]:
+    """Strike range for a put `otm_min..otm_max` % below price (None if price unknown)."""
+    if not price or price <= 0:
+        return None, None
+    lo, hi = sorted((otm_min_pct, otm_max_pct))
+    return round(price * (1 - hi / 100), 2), round(price * (1 - lo / 100), 2)
+
+
+def call_strike_band(price: float, otm_min_pct: float, otm_max_pct: float) -> tuple[float | None, float | None]:
+    """Strike range for a call `otm_min..otm_max` % above price (None if price unknown)."""
+    if not price or price <= 0:
+        return None, None
+    lo, hi = sorted((otm_min_pct, otm_max_pct))
+    return round(price * (1 + lo / 100), 2), round(price * (1 + hi / 100), 2)
+
+
+def rule_symbol(rule: SellPutRule) -> str | None:
+    symbols = rule.symbols or []
+    return (symbols[0].get("symbol") or "").upper() if symbols else None
+
+
+# ── Exit settings shared by both monitors ─────────────────────────────────────
+# The monitor card is the source of truth: these are copied onto every rule the
+# monitor creates, and saving the card updates its existing rules (and so the
+# profit target / stop-loss / ITM handling of their open trades).
+
+EXIT_FIELDS = ("profit_target_pct", "stop_loss_pct", "itm_action", "roll_when_dte", "roll_target_weeks")
+
+DEFAULT_EXIT_SETTINGS: dict[str, Any] = {
+    "profit_target_pct": 0.75,   # buy back at 25% of the premium received
+    "stop_loss_pct": None,       # None = no stop-loss; 2.0 = buy back if the option costs 2× the premium
+    "itm_action": "let_assign",  # or "roll"
+    "roll_when_dte": 7,
+    "roll_target_weeks": 4,
+}
+
+
+def normalize_exit_settings(cfg) -> None:
+    """Clamp exit settings to safe ranges in place."""
+    cfg.profit_target_pct = max(0.05, min(0.99, float(cfg.profit_target_pct or 0.75)))
+    stop = cfg.stop_loss_pct
+    # A stop at or below 1× would close the trade immediately — treat as "off"
+    cfg.stop_loss_pct = min(10.0, float(stop)) if stop is not None and float(stop) > 1.0 else None
+    if cfg.itm_action not in ("let_assign", "roll"):
+        cfg.itm_action = "let_assign"
+    cfg.roll_when_dte = max(0, min(30, int(cfg.roll_when_dte if cfg.roll_when_dte is not None else 7)))
+    cfg.roll_target_weeks = max(1, min(12, int(cfg.roll_target_weeks or 4)))
+
+
+def apply_exit_settings(rule, cfg) -> None:
+    for field in EXIT_FIELDS:
+        setattr(rule, field, getattr(cfg, field))
+
+
+def apply_config_updates(cfg, updates: dict[str, Any], allowed: set[str]) -> None:
+    """Set allowed fields; None is ignored except for stop_loss_pct, where it means 'off'."""
+    for k, v in updates.items():
+        if k not in allowed:
+            continue
+        if v is None and k != "stop_loss_pct":
+            continue
+        setattr(cfg, k, v)
+
+
+async def propagate_exit_settings(source: str, cfg) -> int:
+    """Copy the monitor's exit settings onto all of its rules. Returns how many changed."""
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(select(SellPutRule).where(SellPutRule.source == source))
+        rules = result.scalars().all()
+        for rule in rules:
+            apply_exit_settings(rule, cfg)
+        await db.commit()
+    return len(rules)
+
+
+async def find_monitor_rule(db, source: str, symbol: str) -> SellPutRule | None:
+    """The single monitor rule of `source` for `symbol`, if any."""
+    result = await db.execute(select(SellPutRule).where(SellPutRule.source == source))
+    symbol = symbol.upper()
+    for rule in result.scalars().all():
+        if rule_symbol(rule) == symbol:
+            return rule
+    return None
 
 # In-memory open prices for watchlist symbols (also refreshed at market open)
 _open_prices: dict[str, float] = {}
@@ -50,6 +139,7 @@ DEFAULT_MONITOR_CONFIG: dict[str, Any] = {
     "interval_minutes": 15,
     "fast_scan_interval_minutes": 1,
     "bid_ask_fill_pct": 0.65,
+    **DEFAULT_EXIT_SETTINGS,
 }
 
 FAST_SCAN_JOB_ID = "drop_monitor_fast_scan_job"
@@ -93,11 +183,10 @@ class DropMonitorService:
             allowed = {
                 "enabled", "drop_pct", "otm_pct_min", "otm_pct_max",
                 "dte_min_weeks", "dte_max_weeks", "mode", "interval_minutes",
-                "fast_scan_interval_minutes", "bid_ask_fill_pct",
+                "fast_scan_interval_minutes", "bid_ask_fill_pct", *EXIT_FIELDS,
             }
-            for k, v in updates.items():
-                if k in allowed and v is not None:
-                    setattr(cfg, k, v)
+            apply_config_updates(cfg, updates, allowed)
+            normalize_exit_settings(cfg)
             if cfg.mode not in ("paused", "automatic"):
                 cfg.mode = "paused"
             cfg.interval_minutes = max(1, int(cfg.interval_minutes or 15))
@@ -119,6 +208,9 @@ class DropMonitorService:
                 reschedule_if_present(FAST_SCAN_JOB_ID, cfg.fast_scan_interval_minutes)
             except Exception as exc:
                 logger.warning("Could not reschedule fast scan job", error=str(exc))
+
+        if any(f in updates for f in EXIT_FIELDS):
+            await propagate_exit_settings(DROP_SOURCE, cfg)
 
         return cfg
 
@@ -171,9 +263,11 @@ class DropMonitorService:
         details: dict | None = None,
         rule_id: str | None = None,
         push: bool = False,
+        monitor: str = "drop",
     ) -> None:
         async with AsyncSessionLocal() as db:
             entry = MonitorActivityLog(
+                monitor=monitor,
                 event_type=event_type,
                 message=message[:500],
                 symbol=symbol,
@@ -182,19 +276,21 @@ class DropMonitorService:
             )
             db.add(entry)
             await db.commit()
-        logger.info("Monitor event", event_type=event_type, symbol=symbol, message=message)
+        logger.info("Monitor event", monitor=monitor, event_type=event_type, symbol=symbol, message=message)
         if push:
             try:
                 from app.services.push_service import push_service
-                title = f"Drop Monitor: {symbol or 'Update'}"
-                await push_service.send_push(title, message[:180], url="/?tab=settings")
+                label = "Call Monitor" if monitor == "call" else "Put Monitor"
+                title = f"{label}: {symbol or 'Update'}"
+                await push_service.send_push(title, message[:180], url="/?tab=rules")
             except Exception as exc:
                 logger.warning("Monitor push failed", error=str(exc))
 
-    async def recent_activity(self, limit: int = 50) -> list[dict]:
+    async def recent_activity(self, limit: int = 50, monitor: str = "drop") -> list[dict]:
         async with AsyncSessionLocal() as db:
             result = await db.execute(
                 select(MonitorActivityLog)
+                .where(MonitorActivityLog.monitor == monitor)
                 .order_by(desc(MonitorActivityLog.created_at))
                 .limit(limit)
             )
@@ -397,12 +493,8 @@ class DropMonitorService:
         return selected
 
     async def _has_active_monitor_rule(self, symbol: str) -> bool:
-        name_prefix = f"Drop Monitor — {symbol}"
         async with AsyncSessionLocal() as db:
-            result = await db.execute(
-                select(SellPutRule).where(SellPutRule.name == name_prefix)
-            )
-            rule = result.scalar_one_or_none()
+            rule = await find_monitor_rule(db, DROP_SOURCE, symbol)
             if not rule:
                 return False
             # Treat as active if enabled OR has open/closing position
@@ -418,25 +510,30 @@ class DropMonitorService:
 
     async def _create_sell_put_rule(self, item: dict, cfg: MonitorConfig) -> SellPutRule | None:
         symbol = item["symbol"]
-        name = f"Drop Monitor — {symbol}"
+        name = f"Put Monitor — {symbol}"
         min_dte = max(1, int(cfg.dte_min_weeks) * 7)
         max_dte = max(min_dte, int(cfg.dte_max_weeks) * 7)
         enabled = cfg.mode == "automatic"
 
+        strike_min, strike_max = put_strike_band(item.get("price") or 0, cfg.otm_pct_min, cfg.otm_pct_max)
+
         async with AsyncSessionLocal() as db:
-            # Upsert by name
-            result = await db.execute(select(SellPutRule).where(SellPutRule.name == name))
-            existing = result.scalar_one_or_none()
+            # One rule per symbol, found by source + symbol (not by name, which users can edit)
+            existing = await find_monitor_rule(db, DROP_SOURCE, symbol)
             if existing:
                 existing.enabled = enabled
+                existing.source = DROP_SOURCE
                 existing.min_dte = min_dte
                 existing.max_dte = max_dte
                 existing.min_strike_otm_pct = cfg.otm_pct_min
+                existing.strike_min = strike_min
+                existing.strike_max = strike_max
                 existing.bid_ask_fill_pct = cfg.bid_ask_fill_pct
                 existing.min_daily_drop_pct = None  # already triggered
                 existing.max_open_positions = 1
                 existing.position_size_mode = "contracts"
                 existing.position_size_contracts = MONITOR_CONTRACTS_PER_RULE
+                apply_exit_settings(existing, cfg)
                 await db.commit()
                 await db.refresh(existing)
                 return existing
@@ -444,7 +541,10 @@ class DropMonitorService:
             rule = SellPutRule(
                 name=name,
                 enabled=enabled,
+                source=DROP_SOURCE,
                 symbols=[{"symbol": symbol, "priority": 1}],
+                strike_min=strike_min,
+                strike_max=strike_max,
                 min_dte=min_dte,
                 max_dte=max_dte,
                 min_premium_mode="pct",
@@ -460,8 +560,8 @@ class DropMonitorService:
                 position_size_pct=0.05,
                 strategy_type="SELL_PUT",
                 scan_interval_minutes=15,
-                profit_target_pct=0.75,
             )
+            apply_exit_settings(rule, cfg)
             db.add(rule)
             await db.commit()
             await db.refresh(rule)
@@ -471,12 +571,14 @@ class DropMonitorService:
 
     async def on_rule_activated(self, rule_id: str, symbol: str | None = None) -> None:
         """Immediate scan (market hours only) + fast scan until the order is placed."""
+        monitor = await self._prepare_call_rule(rule_id)
         await self.log_event(
             "activated",
             "Rule activated — starting immediate scan + fast scan until the order is placed",
             symbol=symbol,
             rule_id=rule_id,
             push=True,
+            monitor=monitor,
         )
         try:
             # Never place orders off-hours: they would queue at stale prices for the next open.
@@ -492,11 +594,31 @@ class DropMonitorService:
                 symbol=symbol,
                 rule_id=rule_id,
                 push=True,
+                monitor=monitor,
             )
 
-        await self._enter_fast_scan(rule_id)
+        await self._enter_fast_scan(rule_id, monitor)
 
-    async def _enter_fast_scan(self, rule_id: str) -> None:
+    async def _prepare_call_rule(self, rule_id: str) -> str:
+        """
+        A call-monitor rule may open exactly one more position than it has now.
+        Returns which monitor owns the rule ("call" or "drop") for activity logging.
+        """
+        async with AsyncSessionLocal() as db:
+            rule = await db.get(SellPutRule, rule_id)
+            if not rule or getattr(rule, "source", None) != CALL_SOURCE:
+                return "drop"
+            result = await db.execute(
+                select(OptionPosition.id).where(
+                    OptionPosition.rule_id == rule_id,
+                    OptionPosition.status.in_(["OPEN", "CLOSING"]),
+                )
+            )
+            rule.max_open_positions = len(result.scalars().all()) + 1
+            await db.commit()
+        return "call"
+
+    async def _enter_fast_scan(self, rule_id: str, monitor: str = "drop") -> None:
         async with AsyncSessionLocal() as db:
             result = await db.execute(
                 select(OptionPosition.id).where(OptionPosition.rule_id == rule_id)
@@ -518,6 +640,7 @@ class DropMonitorService:
             f"Fast scan ({interval} min) started for this rule — watching {len(_fast_scan_rules)} rule(s)",
             rule_id=rule_id,
             details={"fast_rule_ids": list(_fast_scan_rules)},
+            monitor=monitor,
         )
 
     async def run_fast_scan(self) -> None:
@@ -545,30 +668,37 @@ class DropMonitorService:
             return
 
         now = datetime.now(timezone.utc)
-        done: list[tuple[str, str]] = []
+        done: list[tuple[str, str, str]] = []  # (rule_id, reason, monitor)
         async with AsyncSessionLocal() as db:
             for rule_id, state in list(_fast_scan_rules.items()):
                 rule = await db.get(SellPutRule, rule_id)
+                monitor = "call" if getattr(rule, "source", None) == CALL_SOURCE else "drop"
                 if not rule or not rule.enabled:
-                    done.append((rule_id, "rule disabled or deleted"))
+                    done.append((rule_id, "rule disabled or deleted", monitor))
                     continue
                 result = await db.execute(
                     select(OptionPosition.id).where(OptionPosition.rule_id == rule_id)
                 )
                 if set(result.scalars().all()) - state["known_pos_ids"]:
-                    done.append((rule_id, "sell-put order placed"))
+                    # Monitor rules are one-shot: one trigger → one order.
+                    # Profit-taking and rolls don't depend on the rule being enabled.
+                    rule.enabled = False
+                    done.append((rule_id, "order placed — rule switched off until the next trigger", monitor))
                     continue
                 elapsed_min = (now - state["started_at"]).total_seconds() / 60
                 if elapsed_min >= FAST_SCAN_MAX_MINUTES:
-                    done.append((rule_id, f"no fill after {FAST_SCAN_MAX_MINUTES} min"))
+                    rule.enabled = False
+                    done.append((rule_id, f"no order after {FAST_SCAN_MAX_MINUTES} min — trigger expired, rule switched off", monitor))
+            await db.commit()
 
-        for rule_id, reason in done:
+        for rule_id, reason, monitor in done:
             _fast_scan_rules.pop(rule_id, None)
             await self.log_event(
                 "scan_restore",
                 f"Leaving fast scan — {reason}",
                 rule_id=rule_id,
                 push=True,
+                monitor=monitor,
             )
 
         if not _fast_scan_rules:

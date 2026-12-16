@@ -76,12 +76,12 @@ class RulesEngine:
         account = await schwab_client.get_account()
 
         shares_by_symbol: dict[str, int] = {}
+        short_calls: dict[str, int] = {}
         if strategy_type == "SELL_COVERED_CALL":
-            positions_list = account.get("securitiesAccount", {}).get("positions", [])
-            for pos in positions_list:
-                inst = pos.get("instrument", {})
-                if inst.get("assetType") == "EQUITY":
-                    shares_by_symbol[inst.get("symbol", "")] = int(pos.get("longQuantity", 0))
+            from app.rules.holdings import equity_shares, short_calls_by_underlying
+            shares_by_symbol = equity_shares(account)
+            # Lots already backing a short call can't cover another one
+            short_calls = short_calls_by_underlying(account)
 
         balances = account.get("securitiesAccount", {}).get("currentBalances", {})
         raw_buying_power = float(balances.get("buyingPower") or 0)
@@ -127,22 +127,24 @@ class RulesEngine:
                         symbol_notes.append(f"{symbol}: daily move {drop_pct:.1f}% outside filter range")
                 continue
 
-            # Already have OPEN or CLOSING position for this symbol
-            existing = await db.execute(
+            # Already have OPEN or CLOSING position for this symbol.
+            # Call-monitor rules ladder several calls on one symbol; their
+            # max_open_positions cap and one-shot switch-off prevent duplicates.
+            existing = None if getattr(rule, "source", "manual") == "call_monitor" else await db.execute(
                 select(OptionPosition).where(
                     OptionPosition.rule_id == rule.id,
                     OptionPosition.underlying_symbol == symbol,
                     OptionPosition.status.in_(["OPEN", "CLOSING"]),
                 )
             )
-            if existing.scalar_one_or_none():
+            if existing is not None and existing.scalars().first():
                 symbol_notes.append(f"{symbol}: already have an open/closing position")
                 logger.debug("Skipping symbol — already have open/closing position", symbol=symbol, rule_id=rule.id)
                 continue
 
             shares_owned = 0
             if strategy_type == "SELL_COVERED_CALL":
-                shares_owned = shares_by_symbol.get(symbol, 0)
+                shares_owned = shares_by_symbol.get(symbol.upper(), 0)
                 if shares_owned < 100:
                     symbol_notes.append(f"{symbol}: need ≥100 shares for covered call (have {shares_owned})")
                     continue
@@ -224,7 +226,8 @@ class RulesEngine:
             position_size_contracts_val = getattr(rule, 'position_size_contracts', None)
 
             if strategy_type == "SELL_COVERED_CALL":
-                max_by_shares = shares_owned // 100
+                covered_lots = short_calls.get(symbol.upper(), 0)
+                max_by_shares = max(0, shares_owned // 100 - covered_lots)
                 if position_size_mode == 'contracts' and position_size_contracts_val:
                     contracts = min(position_size_contracts_val, max_by_shares)
                 else:
@@ -232,7 +235,9 @@ class RulesEngine:
                 if rule.max_position_size_usd:
                     contracts = min(contracts, int(rule.max_position_size_usd / (best.strike * 100)))
                 if contracts < 1:
-                    symbol_notes.append(f"{symbol}: not enough shares after sizing (have {shares_owned})")
+                    symbol_notes.append(
+                        f"{symbol}: no uncovered shares — {shares_owned} shares, {covered_lots} call(s) already sold"
+                    )
                     continue
             else:
                 contracts = _calculate_contracts(best.strike, buying_power, rule, position_size_mode, position_size_contracts_val)

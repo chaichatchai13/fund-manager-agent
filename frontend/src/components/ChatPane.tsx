@@ -15,7 +15,7 @@ const QUICK_PROMPTS = [
   'Summarize my portfolio',
   'Show open positions',
   'Scan now',
-  'Create a rule',
+  'Close a trade',
   'Research TSLA',
   'Weekly performance',
 ]
@@ -116,7 +116,7 @@ export function ChatPane({ prefillMessage, onPrefillConsumed, positions = [], ac
     {
       role: 'assistant',
       content:
-        "Hey! I'm your ThetaFlow agent — your personal automated trading system.\n\nHere's what I can do for you:\n\n📉 Sell Puts & 📈 Covered Calls — create rules, run scans, manage positions, roll ITM trades\n📊 Market Data — live quotes, option chains, IV rank for any symbol\n🛒 Direct Trading — buy/sell shares or options on demand\n🔍 Research — web search, stock news, analyst targets, earnings dates\n📣 Social Intel — summaries of what your favourite X accounts are saying about stocks\n\nI already have your current portfolio loaded as context — just ask!\n\nWhat would you like to do?",
+        "Hey! I'm your ThetaFlow agent — your personal automated trading system.\n\nHere's what I can do for you:\n\n📉 Put & 📈 Call Monitors — check their settings and activity, review open trades, close a trade when you ask\n📊 Market Data — live quotes, option chains, IV rank for any symbol\n🛒 Direct Trading — buy/sell shares or options on demand\n🔍 Research — web search, stock news, analyst targets, earnings dates\n📣 Social Intel — summaries of what your favourite X accounts are saying about stocks\n\nI already have your current portfolio loaded as context — just ask!\n\nWhat would you like to do?",
     },
   ])
   const [input, setInput] = useState('')

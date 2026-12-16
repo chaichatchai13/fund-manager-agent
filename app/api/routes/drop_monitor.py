@@ -1,5 +1,7 @@
 """Drop-monitor watchlist, settings, activity, and manual triggers."""
 from fastapi import APIRouter, HTTPException
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from app.services.drop_monitor_service import drop_monitor_service
@@ -22,6 +24,11 @@ class ConfigUpdate(BaseModel):
     interval_minutes: int | None = Field(default=None, ge=1, le=120)
     fast_scan_interval_minutes: int | None = Field(default=None, ge=1, le=15)
     bid_ask_fill_pct: float | None = Field(default=None, ge=0, le=1)
+    profit_target_pct: float | None = Field(default=None, ge=0.05, le=0.99)
+    stop_loss_pct: float | None = Field(default=None, ge=0, le=10)  # null/≤1 = off
+    itm_action: Literal["let_assign", "roll"] | None = None
+    roll_when_dte: int | None = Field(default=None, ge=0, le=30)
+    roll_target_weeks: int | None = Field(default=None, ge=1, le=12)
 
 
 @router.get("/watchlist")
@@ -58,6 +65,11 @@ async def get_config():
         "interval_minutes": cfg.interval_minutes,
         "fast_scan_interval_minutes": cfg.fast_scan_interval_minutes,
         "bid_ask_fill_pct": cfg.bid_ask_fill_pct,
+        "profit_target_pct": cfg.profit_target_pct,
+        "stop_loss_pct": cfg.stop_loss_pct,
+        "itm_action": cfg.itm_action,
+        "roll_when_dte": cfg.roll_when_dte,
+        "roll_target_weeks": cfg.roll_target_weeks,
         "fast_scan": drop_monitor_service.get_fast_scan_status(),
     }
 
@@ -79,6 +91,11 @@ async def update_config(body: ConfigUpdate):
         "interval_minutes": cfg.interval_minutes,
         "fast_scan_interval_minutes": cfg.fast_scan_interval_minutes,
         "bid_ask_fill_pct": cfg.bid_ask_fill_pct,
+        "profit_target_pct": cfg.profit_target_pct,
+        "stop_loss_pct": cfg.stop_loss_pct,
+        "itm_action": cfg.itm_action,
+        "roll_when_dte": cfg.roll_when_dte,
+        "roll_target_weeks": cfg.roll_target_weeks,
         "fast_scan": drop_monitor_service.get_fast_scan_status(),
     }
 

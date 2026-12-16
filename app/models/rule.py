@@ -78,6 +78,10 @@ class SellPutRule(Base):
     last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
     last_error_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
+    # Who created the rule: "manual" (user/agent), "drop_monitor" or "call_monitor".
+    # Monitor rules are one-shot: they switch themselves off once their order is placed.
+    source: Mapped[str] = mapped_column(String(20), default="manual", server_default="manual", index=True)
+
     # Last scan diagnostic note — plain-English reason why the rule did/didn't fire
     last_scan_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     last_scanned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

@@ -12,6 +12,7 @@ DEFAULT_JOBS = [
     {"job_id": "order_status_job", "interval_minutes": 5, "max_runtime_minutes": 60, "enabled": True},
     {"job_id": "daily_snapshot_job", "interval_minutes": None, "max_runtime_minutes": None, "enabled": True},
     {"job_id": "drop_monitor_job", "interval_minutes": 15, "max_runtime_minutes": None, "enabled": True},
+    {"job_id": "call_monitor_job", "interval_minutes": 15, "max_runtime_minutes": None, "enabled": True},
 ]
 
 

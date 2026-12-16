@@ -211,6 +211,24 @@ async def drop_monitor_job() -> None:
             pass
 
 
+async def call_monitor_job() -> None:
+    """Sell covered calls into intraday jumps on ≥100-share holdings."""
+    if not is_market_open() or not _schwab_connected():
+        return
+    from app.services.call_monitor_service import call_monitor_service
+    from app.services.drop_monitor_service import drop_monitor_service
+    try:
+        result = await call_monitor_service.run_cycle()
+        if result.get("triggered"):
+            logger.info("Call monitor triggered", triggered=result["triggered"])
+    except Exception as exc:
+        logger.error("Call monitor job failed", error=str(exc))
+        try:
+            await drop_monitor_service.log_event("error", f"Call monitor job failed: {exc}", push=True, monitor="call")
+        except Exception:
+            pass
+
+
 async def drop_monitor_fast_scan_job() -> None:
     """Fast scan of drop-monitor rules only, until each one's order is placed."""
     if not is_market_open() or not _schwab_connected():
@@ -283,6 +301,20 @@ async def start_scheduler() -> None:
         replace_existing=True,
     )
 
+    call_interval = 15
+    try:
+        from app.services.call_monitor_service import call_monitor_service
+        ccfg = await call_monitor_service.get_or_create_config()
+        call_interval = ccfg.interval_minutes or 15
+    except Exception as exc:
+        logger.warning("Could not load call monitor interval, using default", error=str(exc))
+    _scheduler.add_job(
+        call_monitor_job,
+        IntervalTrigger(minutes=call_interval),
+        id="call_monitor_job",
+        replace_existing=True,
+    )
+
     # Background agent jobs
     from app.agent.background_agent import morning_digest, alert_open_prices, evening_prep
     _scheduler.add_job(morning_digest, CronTrigger(hour=8, minute=0, timezone="America/New_York"), id="morning_digest", replace_existing=True)
@@ -308,6 +340,7 @@ async def reschedule_job(job_id: str, interval_minutes: int) -> None:
         "profit_check_job": profit_check_job,
         "order_status_job": order_status_job,
         "drop_monitor_job": drop_monitor_job,
+        "call_monitor_job": call_monitor_job,
     }
     if job_id in job_map:
         _scheduler.reschedule_job(
