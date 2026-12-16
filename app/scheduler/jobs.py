@@ -193,6 +193,57 @@ async def _refresh_stream_subscriptions() -> None:
         await stream_manager.subscribe(symbols)
 
 
+
+async def drop_monitor_job() -> None:
+    """Watch dedicated list for ≥drop% moves and create sell-put rules."""
+    if not is_market_open() or not _schwab_connected():
+        return
+    from app.services.drop_monitor_service import drop_monitor_service
+    try:
+        result = await drop_monitor_service.run_cycle()
+        if result.get("created"):
+            logger.info("Drop monitor created rules", **{k: result[k] for k in ("hits", "created") if k in result})
+    except Exception as exc:
+        logger.error("Drop monitor job failed", error=str(exc))
+        try:
+            await drop_monitor_service.log_event("error", f"Monitor job failed: {exc}", push=True)
+        except Exception:
+            pass
+
+
+async def drop_monitor_fast_scan_job() -> None:
+    """Fast scan of drop-monitor rules only, until each one's order is placed."""
+    if not is_market_open() or not _schwab_connected():
+        return
+    from app.services.drop_monitor_service import drop_monitor_service
+    try:
+        await drop_monitor_service.run_fast_scan()
+    except Exception as exc:
+        logger.error("Drop monitor fast scan failed", error=str(exc))
+
+
+def ensure_interval_job(job_id: str, func, interval_minutes: int) -> None:
+    """Add an interval job if it isn't already scheduled."""
+    if not _scheduler or _scheduler.get_job(job_id):
+        return
+    _scheduler.add_job(func, IntervalTrigger(minutes=interval_minutes), id=job_id, replace_existing=True)
+    logger.info("Job added", job_id=job_id, interval_minutes=interval_minutes)
+
+
+def reschedule_if_present(job_id: str, interval_minutes: int) -> None:
+    """Change an interval job's period if it is currently scheduled; no-op otherwise."""
+    if _scheduler and _scheduler.get_job(job_id):
+        _scheduler.reschedule_job(job_id, trigger=IntervalTrigger(minutes=interval_minutes))
+        logger.info("Job rescheduled", job_id=job_id, interval_minutes=interval_minutes)
+
+
+def remove_job(job_id: str) -> None:
+    """Remove a job if it is scheduled."""
+    if _scheduler and _scheduler.get_job(job_id):
+        _scheduler.remove_job(job_id)
+        logger.info("Job removed", job_id=job_id)
+
+
 async def start_scheduler() -> None:
     global _scheduler
     _scheduler = AsyncIOScheduler(timezone="America/New_York")
@@ -218,6 +269,20 @@ async def start_scheduler() -> None:
     _scheduler.add_job(daily_snapshot_job, CronTrigger(hour=16, minute=30, timezone="America/New_York"), id="daily_snapshot_job", replace_existing=True)
     _scheduler.add_job(iv_refresh_job, CronTrigger(hour=17, minute=0, timezone="America/New_York"), id="iv_refresh_job", replace_existing=True)
 
+    monitor_interval = 15
+    try:
+        from app.services.drop_monitor_service import drop_monitor_service
+        mcfg = await drop_monitor_service.get_or_create_config()
+        monitor_interval = mcfg.interval_minutes or 15
+    except Exception as exc:
+        logger.warning("Could not load drop monitor interval, using default", error=str(exc))
+    _scheduler.add_job(
+        drop_monitor_job,
+        IntervalTrigger(minutes=monitor_interval),
+        id="drop_monitor_job",
+        replace_existing=True,
+    )
+
     # Background agent jobs
     from app.agent.background_agent import morning_digest, alert_open_prices, evening_prep
     _scheduler.add_job(morning_digest, CronTrigger(hour=8, minute=0, timezone="America/New_York"), id="morning_digest", replace_existing=True)
@@ -242,6 +307,7 @@ async def reschedule_job(job_id: str, interval_minutes: int) -> None:
         "scan_job": scan_job,
         "profit_check_job": profit_check_job,
         "order_status_job": order_status_job,
+        "drop_monitor_job": drop_monitor_job,
     }
     if job_id in job_map:
         _scheduler.reschedule_job(

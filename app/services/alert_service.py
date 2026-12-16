@@ -1,10 +1,10 @@
 """
-Price alert service — monitors live prices and triggers SMS + push when conditions are met.
+Price alert service — monitors live prices and triggers push when conditions are met.
 
 Hooks into stream_manager's price_cache on every price update.
 Respects cooldown_minutes to avoid alert spam.
 """
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 import structlog
 from sqlalchemy import select
@@ -50,8 +50,7 @@ class AlertService:
                     triggered = True
                     message = (
                         f"⚠️ {symbol} is down {abs(change_pct):.1f}% "
-                        f"(${current_price:.2f} from open ${open_price:.2f}).\n"
-                        f"Open sell put? Reply YES to execute or NO to dismiss."
+                        f"(${current_price:.2f} from open ${open_price:.2f})."
                     )
 
             elif alert.condition == "rise_pct" and open_price and open_price > 0:
@@ -92,23 +91,11 @@ class AlertService:
                 row.last_triggered_at = datetime.now(timezone.utc)
                 await db.commit()
 
-        # Send SMS
-        from app.services.sms_service import sms_service
-        await sms_service.send_sms(message)
-
-        # Set pending confirmation if action requires YES/NO
-        if alert.action == "notify_and_suggest" and "Reply YES" in message:
-            from app.config import settings
-            sms_service.set_pending_confirmation(
-                settings.alert_phone_number,
-                {"type": "open_sell_put", "symbol": symbol, "price": price, "alert_id": alert.id},
-            )
-
-        # Send push notification (shorter message for push)
+        # Send push notification
         from app.services.push_service import push_service
         push_title = f"ThetaFlow Alert: {symbol}"
-        push_body = message.split("\n")[0]  # first line only
-        await push_service.send_push(push_title, push_body, url="/?tab=dashboard")
+        push_body = message.split("\n")[0]
+        await push_service.send_push(push_title, push_body, url="/?tab=alerts")
 
     def set_open_price(self, symbol: str, open_price: float) -> None:
         _open_prices[symbol] = open_price

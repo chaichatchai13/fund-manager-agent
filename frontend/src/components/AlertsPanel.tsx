@@ -190,11 +190,9 @@ export function AlertsPanel() {
           <div style={{ flex: 1, minWidth: 200 }}>
             <div style={{ fontSize: 13, fontWeight: 600, color: '#e6edf3', marginBottom: 6 }}>Notification Delivery</div>
             <p style={{ fontSize: 12, color: MUTED, margin: 0, lineHeight: 1.6 }}>
-              Alerts are sent via SMS + push notification. Configure{' '}
-              <code style={{ background: '#21262d', padding: '1px 5px', borderRadius: 4, fontSize: 11, color: '#79c0ff' }}>TWILIO_*</code>
-              {' '}and{' '}
-              <code style={{ background: '#21262d', padding: '1px 5px', borderRadius: 4, fontSize: 11, color: '#79c0ff' }}>ALERT_PHONE_NUMBER</code>
-              {' '}in your .env to activate.
+              Alerts are sent via browser push notification. Configure{' '}
+              <code style={{ background: '#21262d', padding: '1px 5px', borderRadius: 4, fontSize: 11, color: '#79c0ff' }}>VAPID_*</code>
+              {' '}keys in your .env and allow notifications in the browser.
             </p>
           </div>
           <button

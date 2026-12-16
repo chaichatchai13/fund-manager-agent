@@ -2,7 +2,7 @@
 
 Automated sell-puts / covered-call wheel trading system on top of the Schwab API.
 Backend: FastAPI + SQLAlchemy async + PostgreSQL. Frontend: React + Vite + TypeScript.
-Agent interface: Claude claude-sonnet-4-6 with tool-use loop.
+Agent interface: multi-provider tool-use loop (`app/agent/model_client.py`) — Claude (`claude-sonnet-4-6`) by default; Grok or OpenAI selectable in Settings → AI Model.
 
 ---
 
@@ -35,7 +35,7 @@ cp .env.example .env          # fill in SCHWAB_*, ANTHROPIC_API_KEY, DB_PASS
 docker compose up --build
 ```
 
-### Phase 2 — Auth Layer ⬜
+### Phase 2 — Auth Layer ✅
 Plan:
 - `POST /auth/login` — verify `THETAFLOW_PASSWORD` env var (bcrypt), set JWT in HttpOnly cookie (7-day expiry)
 - `POST /auth/logout` — clear cookie
@@ -186,7 +186,7 @@ def upgrade() -> None:
     with op.batch_alter_table('sell_put_rules') as batch_op:
         batch_op.add_column(sa.Column('new_col', sa.String(20), nullable=False, server_default='default'))
 ```
-- Migration chain: `base → 002_strategy_type → 003_premium_and_sizing_modes → 004_itm_roll_columns (head)`
+- Migration chain: `base → 002 … 012_rule_scan_note → 013_drop_monitor → 014_fast_scan_interval (head)`
 - After adding a column to an ORM model, always create a migration — don't rely on `create_all`.
 - Fresh DB detection: `docker-entrypoint.sh` checks for `alembic_version` table — if missing, runs `create_tables()` then `alembic stamp head` instead of `alembic upgrade head`.
 
@@ -197,6 +197,7 @@ def upgrade() -> None:
 | Service | Responsibility |
 |---|---|
 | `scan_service` | Runs RulesEngine → places sell-to-open orders → creates position records |
+| `drop_monitor_service` | Watches a dedicated watchlist for intraday drops → creates "Drop Monitor — SYMBOL" sell-put rules (1 contract each) → fast scan (every `fast_scan_interval_minutes`, 1–15, default 1) of only those rules until the order is placed |
 | `profit_manager` | Monitors open positions for profit target / stop-loss → places BTC orders |
 | `roll_manager` | Detects ITM positions past DTE threshold → BTC current, STO new OTM at closest premium |
 | `position_reconciler` | Schwab sync: marks CLOSED/EXPIRED/deletes phantoms based on live account |
@@ -231,6 +232,13 @@ ITM definition:
 - Short CALL (covered call): `stock_price > strike`
 - Short PUT: `stock_price < strike`
 
+### Drop Monitor
+- Config lives in `monitor_config` (one row); defaults in `DEFAULT_MONITOR_CONFIG`. Default `mode="paused"` — rules are created disabled until the user turns them on. `mode="automatic"` creates enabled rules that trade immediately.
+- Monitor rules are identified by the name prefix `Drop Monitor — SYMBOL`. Don't rename them in the UI.
+- Monitor rules always use `position_size_mode="contracts"` with `MONITOR_CONTRACTS_PER_RULE` (1). Never size them as a % of buying power.
+- Fast scan runs as its own job (`drop_monitor_fast_scan_job`) that scans only the monitor rules, every `monitor_config.fast_scan_interval_minutes` (clamped 1–15 by `clamp_fast_scan_interval`; changing it reschedules a running job). Never reschedule the global `scan_job` for this. It stops when a new position appears, the rule is disabled, or after `FAST_SCAN_MAX_MINUTES`.
+- Fast-scan state is in memory: a restart clears it (the rule stays enabled and is picked up by the normal scan).
+
 ---
 
 ## Frontend Notes
@@ -252,3 +260,4 @@ ITM definition:
 - **Don't store raw Anthropic SDK objects** in message lists — call `.model_dump()` first
 - **Don't use `get_db` in services** — only in FastAPI route handlers
 - **Don't skip the 3-second poll after order placement** in scan_service — that's what prevents phantom positions
+- **Don't change the global `scan_job` interval from feature code** — add a dedicated job (see Drop Monitor)
