@@ -6,7 +6,7 @@ router = APIRouter(prefix="/api/ai", tags=["ai-settings"])
 
 
 class SetModelRequest(BaseModel):
-    provider: str   # "grok" | "claude" | "gpt" | "gemini"
+    provider: str   # "claude" | "grok" | "gpt" | "gemini"
 
 
 @router.get("/model")
@@ -28,7 +28,7 @@ async def get_model():
 
     return {
         "active": active,
-        "default": settings.default_ai_model or "grok",
+        "default": settings.default_ai_model or "claude",
         "agent_providers": AGENT_PROVIDERS,
         "providers": [
             {

@@ -136,7 +136,14 @@ def test_check_daily_drop_too_much():
     assert check_daily_drop(92.4, 105.0, min_drop_pct=3.0, max_drop_pct=10.0) is False
 
 
-def test_score_higher_strike_wins():
+def test_score_sell_put_lower_strike_wins():
+    # Sell puts pick the farthest-OTM (lowest) strike that meets the premium filter
     c_low = make_candidate(strike=290.0, mid=4.0)
     c_high = make_candidate(strike=310.0, mid=6.0)
-    assert score_candidate(c_high) > score_candidate(c_low)
+    assert score_candidate(c_low) > score_candidate(c_high)
+
+
+def test_score_covered_call_higher_strike_wins():
+    c_low = make_candidate(strike=290.0, mid=4.0)
+    c_high = make_candidate(strike=310.0, mid=6.0)
+    assert score_candidate(c_high, "SELL_COVERED_CALL") > score_candidate(c_low, "SELL_COVERED_CALL")

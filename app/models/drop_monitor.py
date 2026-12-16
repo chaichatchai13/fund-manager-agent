@@ -37,6 +37,8 @@ class MonitorConfig(Base):
     # "paused" = auto-create rules disabled (DEFAULT); "automatic" = create enabled + scan
     mode: Mapped[str] = mapped_column(String(20), nullable=False, default="paused")
     interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
+    # How often to re-scan an activated monitor rule until its order is placed (1–15 min)
+    fast_scan_interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     # Mid→ask fill: 0.5=mid, 1.0=ask — default slightly above mid
     bid_ask_fill_pct: Mapped[float] = mapped_column(Float, nullable=False, default=0.65)
     updated_at: Mapped[datetime] = mapped_column(

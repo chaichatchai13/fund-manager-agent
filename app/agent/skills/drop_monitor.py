@@ -47,7 +47,9 @@ TOOL_DEFINITIONS = [
         "description": (
             "Update drop-monitor settings. mode='paused' creates rules disabled (default); "
             "mode='automatic' creates enabled rules and scans immediately. "
-            "drop_pct default 5; OTM 10-15%; DTE 2-4 weeks; interval_minutes default 15."
+            "drop_pct default 5; OTM 10-15%; DTE 2-4 weeks; interval_minutes default 15; "
+            "fast_scan_interval_minutes (1-15, default 1) = how often an activated monitor rule "
+            "is re-scanned until its order is placed."
         ),
         "input_schema": {
             "type": "object",
@@ -60,6 +62,7 @@ TOOL_DEFINITIONS = [
                 "dte_max_weeks": {"type": "integer"},
                 "mode": {"type": "string", "enum": ["paused", "automatic"]},
                 "interval_minutes": {"type": "integer"},
+                "fast_scan_interval_minutes": {"type": "integer", "minimum": 1, "maximum": 15},
                 "bid_ask_fill_pct": {"type": "number"},
             },
             "required": [],
@@ -73,8 +76,8 @@ TOOL_DEFINITIONS = [
     {
         "name": "activate_drop_monitor_rule",
         "description": (
-            "Enable a paused drop-monitor sell-put rule and start immediate + 1-min scanning "
-            "until the sell-put is filled."
+            "Enable a paused drop-monitor sell-put rule and start an immediate scan plus fast "
+            "scanning (every fast_scan_interval_minutes) until the sell-put order is placed."
         ),
         "input_schema": {
             "type": "object",
@@ -103,6 +106,7 @@ async def handle_tool_call(name: str, input: dict[str, Any]) -> Any:
                 "dte_max_weeks": cfg.dte_max_weeks,
                 "mode": cfg.mode,
                 "interval_minutes": cfg.interval_minutes,
+                "fast_scan_interval_minutes": cfg.fast_scan_interval_minutes,
                 "bid_ask_fill_pct": cfg.bid_ask_fill_pct,
             },
             "watchlist": await drop_monitor_service.list_watchlist(),
@@ -124,6 +128,7 @@ async def handle_tool_call(name: str, input: dict[str, Any]) -> Any:
             "drop_pct": cfg.drop_pct,
             "mode": cfg.mode,
             "interval_minutes": cfg.interval_minutes,
+            "fast_scan_interval_minutes": cfg.fast_scan_interval_minutes,
             "otm_pct_min": cfg.otm_pct_min,
             "otm_pct_max": cfg.otm_pct_max,
             "dte_min_weeks": cfg.dte_min_weeks,

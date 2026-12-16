@@ -44,9 +44,9 @@ class Settings(BaseSettings):
     socialdata_api_key: str = ""
     social_summary_language: str = "English"
 
-    # AI providers — agent chat + social summaries (default: Grok / xAI)
-    # Options: grok | claude | gpt
-    default_ai_model: str = "grok"
+    # AI providers — agent chat + social summaries (default: Claude / Anthropic)
+    # Options: claude | grok | gpt
+    default_ai_model: str = "claude"
     openai_api_key: str = ""
     gemini_api_key: str = ""   # optional; social text summaries only
     xai_api_key: str = ""      # xAI / Grok

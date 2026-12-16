@@ -1,7 +1,7 @@
 """
 ConversationalAgent: stateless multi-turn tool-use loop.
 Conversation history is passed in from the frontend on each request.
-Provider (Grok / Claude / OpenAI) is selected via Settings → AI Model.
+Provider (Claude / Grok / OpenAI) is selected via Settings → AI Model.
 """
 from typing import Any
 

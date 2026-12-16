@@ -2,8 +2,8 @@
 Multi-provider LLM client for the agent tool-use loop.
 
 Supports:
-  - grok   (xAI, OpenAI-compatible) — DEFAULT
-  - claude (Anthropic Messages API)
+  - claude (Anthropic Messages API) — DEFAULT
+  - grok   (xAI, OpenAI-compatible)
   - gpt    (OpenAI Chat Completions)
 
 Tool definitions are stored in Anthropic format (name, description, input_schema)

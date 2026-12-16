@@ -20,6 +20,7 @@ class ConfigUpdate(BaseModel):
     dte_max_weeks: int | None = Field(default=None, ge=1, le=12)
     mode: str | None = None  # paused | automatic
     interval_minutes: int | None = Field(default=None, ge=1, le=120)
+    fast_scan_interval_minutes: int | None = Field(default=None, ge=1, le=15)
     bid_ask_fill_pct: float | None = Field(default=None, ge=0, le=1)
 
 
@@ -55,6 +56,7 @@ async def get_config():
         "dte_max_weeks": cfg.dte_max_weeks,
         "mode": cfg.mode,
         "interval_minutes": cfg.interval_minutes,
+        "fast_scan_interval_minutes": cfg.fast_scan_interval_minutes,
         "bid_ask_fill_pct": cfg.bid_ask_fill_pct,
         "fast_scan": drop_monitor_service.get_fast_scan_status(),
     }
@@ -75,7 +77,9 @@ async def update_config(body: ConfigUpdate):
         "dte_max_weeks": cfg.dte_max_weeks,
         "mode": cfg.mode,
         "interval_minutes": cfg.interval_minutes,
+        "fast_scan_interval_minutes": cfg.fast_scan_interval_minutes,
         "bid_ask_fill_pct": cfg.bid_ask_fill_pct,
+        "fast_scan": drop_monitor_service.get_fast_scan_status(),
     }
 
 

@@ -1,13 +1,24 @@
 import { useState } from 'react'
 import { ThetaFlowLogo } from './ThetaFlowLogo'
 
-const features = [
+type Feature = {
+  tag: string
+  title: string
+  description: string
+  img?: string          // optional screenshot; falls back to the highlights panel
+  highlights: string[]  // shown when there is no screenshot (or it fails to load)
+  color: string
+  icon: string
+}
+
+const features: Feature[] = [
   {
     tag: 'Dashboard',
     title: 'Full Portfolio at a Glance',
     description:
       'See your portfolio value, buying power, day P&L, and cumulative performance chart — all live-synced from Schwab. Account holdings split into equities and short options with real-time profit tracking.',
     img: '/screenshots/dashboard.png',
+    highlights: ['Live portfolio value & buying power', 'Day P&L and performance chart', 'Equities and short options side by side'],
     color: '#3fb950',
     icon: '📊',
   },
@@ -17,6 +28,7 @@ const features = [
     description:
       'Track every open option position with live P&L, progress toward your profit target, DTE, and status. One-click Roll or Close directly from the table — no need to open Schwab.',
     img: '/screenshots/positions.png',
+    highlights: ['Streaming P&L per position', 'Progress to profit target', 'One-click Roll or Close'],
     color: '#58a6ff',
     icon: '📈',
   },
@@ -26,15 +38,46 @@ const features = [
     description:
       'Set up sell-put and covered-call rules with strike range, DTE window, premium filter, implied volatility filter, and bid/ask fill price. ThetaFlow scans every 15 minutes and places orders automatically.',
     img: '/screenshots/rules.png',
+    highlights: ['Sell puts & covered calls', 'DTE, premium, IV, delta filters', 'Sizing by % of buying power or contracts'],
     color: '#d2a8ff',
     icon: '⚙️',
+  },
+  {
+    tag: 'Drop Monitor',
+    title: 'Buy the Dip — With Puts',
+    description:
+      'Keep a dedicated watchlist and let ThetaFlow watch it all day. When a stock falls 5% or more from the open, it ranks the drops by implied volatility, checks your cash, and creates a one-contract sell-put rule 10–15% out of the money. Review it first in paused mode, or go fully automatic with a fast scan until the order is placed.',
+    highlights: [
+      'Intraday drop trigger (default ≥ 5%)',
+      'Ranked by implied volatility',
+      'One contract per name, sized to your cash',
+      'Paused or fully automatic mode',
+      'Fast scan every 1–15 min until the order is placed',
+    ],
+    color: '#f0883e',
+    icon: '📉',
+  },
+  {
+    tag: 'Autopilot',
+    title: 'Hands-Off Position Management',
+    description:
+      'Once a trade is on, ThetaFlow keeps working. It buys back at your profit target or stop-loss, rolls in-the-money positions near expiry to a new out-of-the-money strike, and reconciles every position against your live Schwab account so assignments and expirations are always reflected.',
+    highlights: [
+      'Profit target & stop-loss buy-to-close',
+      'Automatic ITM rolls near expiry',
+      'Schwab is the source of truth — 15-min reconciliation',
+      'Rejected orders never become phantom positions',
+    ],
+    color: '#56d364',
+    icon: '🛡️',
   },
   {
     tag: 'Agent Chat',
     title: 'AI Trading Agent',
     description:
-      'Ask questions, run scans, place trades, and analyse your portfolio in plain English. The agent has full context of your positions, rules, and live market data — powered by Claude.',
+      'Ask questions, run scans, manage the drop monitor, and analyse your portfolio in plain English. The agent has full context of your positions, rules, and live market data. Powered by Claude by default — switch to Grok or OpenAI anytime in Settings.',
     img: '/screenshots/agent-chat.png',
+    highlights: ['Full tool access to account, rules & positions', 'Claude by default', 'Grok or OpenAI selectable in Settings'],
     color: '#ffa657',
     icon: '🤖',
   },
@@ -44,9 +87,17 @@ const features = [
     description:
       'Monitor your favourite traders on X, filtered by the stocks you care about. Every post is AI-summarised into an actionable insight. Ask the embedded agent to compare sentiment across accounts.',
     img: '/screenshots/social-intel.png',
+    highlights: ['Follow traders by ticker', 'AI summary for every post', 'Morning digest push notification'],
     color: '#ff7b72',
     icon: '🔍',
   },
+]
+
+const moreFeatures = [
+  { icon: '🔔', title: 'Push alerts', desc: 'Price alerts and drop-monitor events sent straight to your phone.' },
+  { icon: '📱', title: 'Installable app', desc: 'Add ThetaFlow to your iPhone home screen for a full-screen app.' },
+  { icon: '🔐', title: 'Private & secure', desc: 'Password login, encrypted Schwab tokens, self-hosted on your own server.' },
+  { icon: '🔄', title: 'Reconnect in-app', desc: 'Refresh your Schwab connection from Settings — no terminal needed.' },
 ]
 
 const stats = [
@@ -108,7 +159,7 @@ export function LandingPage({ onSignIn }: { onSignIn: () => void }) {
         </h1>
         <p style={{ fontSize: 18, color: '#8b949e', maxWidth: 540, margin: '0 auto 36px', lineHeight: 1.7 }}>
           ThetaFlow sells puts and covered calls automatically using your Schwab account.
-          Set your rules once — the AI handles scanning, placing, and managing every trade.
+          Set your rules once — ThetaFlow handles scanning, dip-buying with puts, taking profit, and rolling every trade.
         </p>
         <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
           <button
@@ -183,14 +234,17 @@ export function LandingPage({ onSignIn }: { onSignIn: () => void }) {
                   boxShadow: '0 24px 64px rgba(0,0,0,0.6)',
                   background: '#161b22',
                 }}>
-                  {imgErrors[f.tag] ? (
-                    <div style={{
-                      height: 280, display: 'flex', flexDirection: 'column',
-                      alignItems: 'center', justifyContent: 'center',
-                      color: '#484f58', gap: 10,
-                    }}>
-                      <span style={{ fontSize: 36 }}>{f.icon}</span>
-                      <span style={{ fontSize: 13 }}>Add screenshot: public/screenshots/{f.img.split('/').pop()}</span>
+                  {!f.img || imgErrors[f.tag] ? (
+                    <div style={{ padding: '32px 28px', minHeight: 240 }}>
+                      <div style={{ fontSize: 36, marginBottom: 18 }}>{f.icon}</div>
+                      <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 12 }}>
+                        {f.highlights.map((h) => (
+                          <li key={h} style={{ display: 'flex', alignItems: 'flex-start', gap: 10, fontSize: 14, color: '#c9d1d9', lineHeight: 1.5 }}>
+                            <span style={{ color: f.color, fontWeight: 700 }}>✓</span>
+                            <span>{h}</span>
+                          </li>
+                        ))}
+                      </ul>
                     </div>
                   ) : (
                     <img
@@ -207,6 +261,22 @@ export function LandingPage({ onSignIn }: { onSignIn: () => void }) {
         })}
       </section>
 
+      {/* ── More built in ── */}
+      <section style={{ maxWidth: 1100, margin: '0 auto', padding: '0 24px 80px' }}>
+        <h2 style={{ fontSize: 28, fontWeight: 700, textAlign: 'center', marginBottom: 32 }}>Also built in</h2>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
+          {moreFeatures.map((m) => (
+            <div key={m.title} style={{
+              background: '#161b22', border: '1px solid #30363d', borderRadius: 12, padding: '22px 20px',
+            }}>
+              <div style={{ fontSize: 24, marginBottom: 10 }}>{m.icon}</div>
+              <h3 style={{ fontSize: 15, fontWeight: 700, margin: '0 0 6px' }}>{m.title}</h3>
+              <p style={{ fontSize: 13, color: '#8b949e', lineHeight: 1.6, margin: 0 }}>{m.desc}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
       {/* ── How it works ── */}
       <section style={{
         background: '#161b22', borderTop: '1px solid #21262d',
@@ -221,7 +291,7 @@ export function LandingPage({ onSignIn }: { onSignIn: () => void }) {
             {[
               { step: '01', title: 'Connect Schwab', desc: 'Link your Schwab brokerage account via secure OAuth. ThetaFlow only places trades you authorise through rules.' },
               { step: '02', title: 'Create Rules', desc: 'Define your strategy: symbols, DTE range, premium target, position size, profit target, and stop loss.' },
-              { step: '03', title: 'Collect Premium', desc: 'ThetaFlow scans every 15 minutes, places orders, monitors profit targets, and manages ITM positions automatically.' },
+              { step: '03', title: 'Collect Premium', desc: 'ThetaFlow scans every 15 minutes, watches your list for big drops, places orders, takes profit, and rolls ITM positions automatically.' },
             ].map((item) => (
               <div key={item.step} style={{
                 flex: '1 1 220px', background: '#0d1117', border: '1px solid #30363d',

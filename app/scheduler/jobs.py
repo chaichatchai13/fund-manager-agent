@@ -50,9 +50,6 @@ async def scan_job() -> None:
         if positions:
             global _order_tracking_start
             _order_tracking_start = datetime.now(timezone.utc)
-        # Exit 1-min fast scan once monitor sell-puts are filled
-        from app.services.drop_monitor_service import drop_monitor_service
-        await drop_monitor_service.check_fast_scan_completion()
     except Exception as exc:
         logger.error("Scan job failed", error=str(exc))
 
@@ -110,12 +107,6 @@ async def order_status_job() -> None:
                     await _refresh_stream_subscriptions()
         except Exception as exc:
             logger.error("Order status poll failed", order_id=order.id, error=str(exc))
-
-    try:
-        from app.services.drop_monitor_service import drop_monitor_service
-        await drop_monitor_service.check_fast_scan_completion()
-    except Exception:
-        pass
 
 
 async def roll_check_job() -> None:
@@ -220,16 +211,37 @@ async def drop_monitor_job() -> None:
             pass
 
 
-async def get_scan_interval() -> int:
-    """Return configured scan_job interval (default 15)."""
-    async with AsyncSessionLocal() as db:
-        result = await db.execute(
-            select(SchedulerConfig).where(SchedulerConfig.job_id == "scan_job")
-        )
-        config = result.scalar_one_or_none()
-    if config and config.interval_minutes:
-        return int(config.interval_minutes)
-    return 15
+async def drop_monitor_fast_scan_job() -> None:
+    """Fast scan of drop-monitor rules only, until each one's order is placed."""
+    if not is_market_open() or not _schwab_connected():
+        return
+    from app.services.drop_monitor_service import drop_monitor_service
+    try:
+        await drop_monitor_service.run_fast_scan()
+    except Exception as exc:
+        logger.error("Drop monitor fast scan failed", error=str(exc))
+
+
+def ensure_interval_job(job_id: str, func, interval_minutes: int) -> None:
+    """Add an interval job if it isn't already scheduled."""
+    if not _scheduler or _scheduler.get_job(job_id):
+        return
+    _scheduler.add_job(func, IntervalTrigger(minutes=interval_minutes), id=job_id, replace_existing=True)
+    logger.info("Job added", job_id=job_id, interval_minutes=interval_minutes)
+
+
+def reschedule_if_present(job_id: str, interval_minutes: int) -> None:
+    """Change an interval job's period if it is currently scheduled; no-op otherwise."""
+    if _scheduler and _scheduler.get_job(job_id):
+        _scheduler.reschedule_job(job_id, trigger=IntervalTrigger(minutes=interval_minutes))
+        logger.info("Job rescheduled", job_id=job_id, interval_minutes=interval_minutes)
+
+
+def remove_job(job_id: str) -> None:
+    """Remove a job if it is scheduled."""
+    if _scheduler and _scheduler.get_job(job_id):
+        _scheduler.remove_job(job_id)
+        logger.info("Job removed", job_id=job_id)
 
 
 async def start_scheduler() -> None:
@@ -262,8 +274,8 @@ async def start_scheduler() -> None:
         from app.services.drop_monitor_service import drop_monitor_service
         mcfg = await drop_monitor_service.get_or_create_config()
         monitor_interval = mcfg.interval_minutes or 15
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Could not load drop monitor interval, using default", error=str(exc))
     _scheduler.add_job(
         drop_monitor_job,
         IntervalTrigger(minutes=monitor_interval),

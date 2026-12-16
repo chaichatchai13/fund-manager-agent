@@ -317,8 +317,8 @@ function AIModelCard() {
       <div style={{ marginBottom: 16 }}>
         <h2 style={{ margin: '0 0 4px', color: '#e6edf3', fontSize: 16, fontWeight: 600 }}>🤖 AI Model</h2>
         <p style={{ margin: 0, color: MUTED, fontSize: 13 }}>
-          Used for Agent Chat (tool-use) and Social Intel summaries. Default is Grok (xAI).
-          Gemini is optional for summaries only — agent falls back to Grok if selected.
+          Used for Agent Chat (tool-use) and Social Intel summaries. Default is Claude (Anthropic).
+          Gemini is optional for summaries only — agent falls back to Claude if selected.
         </p>
       </div>
 
@@ -396,6 +396,7 @@ interface MonitorConfig {
   dte_max_weeks: number
   mode: string
   interval_minutes: number
+  fast_scan_interval_minutes: number
   bid_ask_fill_pct: number
   fast_scan?: { fast_scan_active: boolean; rule_ids: string[] }
 }
@@ -506,7 +507,7 @@ function DropMonitorCard() {
           background: '#2a1f0a', border: `1px solid ${YELLOW}`, borderRadius: 8,
           padding: '8px 12px', marginBottom: 12, color: YELLOW, fontSize: 12,
         }}>
-          Fast scan active (1 min) for {cfg.fast_scan.rule_ids.length} rule(s) until filled
+          Fast scan active (every {cfg.fast_scan_interval_minutes} min) for {cfg.fast_scan.rule_ids.length} rule(s) until the order is placed
         </div>
       )}
 
@@ -537,10 +538,19 @@ function DropMonitorCard() {
               onChange={(e) => setCfg({ ...cfg, dte_max_weeks: Number(e.target.value) })}
               onBlur={() => saveConfig({ dte_max_weeks: cfg.dte_max_weeks })} />
           </Field>
-          <Field label="Interval (min)">
+          <Field label="Drop check every (min)">
             <input type="number" style={inputStyle} value={cfg.interval_minutes}
               onChange={(e) => setCfg({ ...cfg, interval_minutes: Number(e.target.value) })}
               onBlur={() => saveConfig({ interval_minutes: cfg.interval_minutes })} />
+          </Field>
+          <Field label="Fast scan every (min, 1–15)">
+            <input type="number" min={1} max={15} step={1} style={inputStyle} value={cfg.fast_scan_interval_minutes}
+              onChange={(e) => setCfg({ ...cfg, fast_scan_interval_minutes: Number(e.target.value) })}
+              onBlur={() => {
+                const v = Math.min(15, Math.max(1, Math.round(cfg.fast_scan_interval_minutes || 1)))
+                setCfg({ ...cfg, fast_scan_interval_minutes: v })
+                saveConfig({ fast_scan_interval_minutes: v })
+              }} />
           </Field>
           <Field label="Mode">
             <select
